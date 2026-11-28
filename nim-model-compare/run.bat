@@ -12,9 +12,6 @@ chcp 65001 >nul
 cd /d "%~dp0"
 set PYTHONUTF8=1
 set PYTHONIOENCODING=utf-8
-rem  When the cache sits on another drive than .venv, uv cannot
-rem  hardlink and falls back to copying. Copy mode skips the warning.
-if not defined UV_LINK_MODE set UV_LINK_MODE=copy
 
 where uv >nul 2>nul
 if errorlevel 1 (
