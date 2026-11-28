@@ -31,6 +31,11 @@ JUDGE_SYSTEM_PROMPT = f"""\
 3. 완결성 (25%): 요구한 형식과 범위를 다 채웠는가. ("표로", "3문장으로", "과정을 보여라" 등)
 4. 표현 (20%): 한국어가 자연스럽고 읽기 쉬운가. 번역투나 군더더기가 심하지 않은가.
 
+자료 해석
+평가할 자료에는 [모델 본문]과 [모델 추론]이 따로 올 수 있습니다. 추론은 모델이 속으로 생각한
+과정입니다. 둘 다 읽고, 최종 답이 질문에 맞는지를 중심으로 하되 추론에 드러난 계산·근거도
+함께 평가하세요. 둘 중 하나만 있거나 한쪽이 비어 있으면 받은 자료 전부로 채점합니다.
+
 점수 기준
 5 = 모든 기준을 충족. 고칠 곳이 거의 없음.
 4 = 사소한 흠만 있음.
@@ -40,7 +45,7 @@ JUDGE_SYSTEM_PROMPT = f"""\
 
 출력 형식(정확히 두 줄, 다른 말은 쓰지 마세요)
 점수: <1~5 정수>
-근거: <한 문장, 40자 내외>
+근거: <한 문장, 40자 내외. 무엇을 근거로 봤는지(본문+추론/본문만/추론만)도 포함>
 
 주의: 답변이 길다는 이유로 점수를 올리지 마세요. 모델 이름은 보지 말고 내용만 평가하세요.
 <!-- 내부 표식: {JUDGE_MARK} -->
@@ -68,20 +73,43 @@ class JudgeOutcome:
     reason: str = ""
     error: str = ""            # 심판 호출 자체가 실패했을 때의 한국어 메시지
     judge_model: str = ""
+    basis: str = ""            # 채점 근거로 쓴 자료: 본문+추론 / 본문만 / 추론만
 
     @property
     def ok(self) -> bool:
         return self.score is not None and not self.error
 
 
-def build_judge_messages(question: str, answer: str) -> list[dict[str, str]]:
-    """심판에게 보낼 messages. 평가 대상 모델 이름은 일부러 넣지 않습니다."""
+def basis_label(text: str, reasoning: str) -> str:
+    """이 응답에서 무엇을 근거로 채점했는지 한 마디로."""
+    if text and reasoning:
+        return "본문+추론"
+    if text:
+        return "본문만"
+    if reasoning:
+        return "추론만"
+    return "자료 없음"
+
+
+def build_judge_messages(
+    question: str, answer: str, reasoning: str = ""
+) -> list[dict[str, str]]:
+    """심판에게 보낼 messages. 평가 대상 모델 이름은 일부러 넣지 않습니다.
+
+    모델이 준 자료(본문·추론)를 버리지 않고 모두 넣고, 둘을 아울러 종합 평가하도록 지시합니다.
+    """
+    body = (answer or "").strip()
+    thought = (reasoning or "").strip()
     user = (
         "[질문]\n"
-        f"{question.strip()}\n\n"
-        "[평가할 답변]\n"
-        f"{answer.strip()}\n\n"
-        "위 답변을 기준에 따라 채점하고, 정해진 두 줄 형식으로만 답하세요."
+        f"{(question or '').strip()}\n\n"
+        "[모델 본문]\n"
+        f"{body if body else '(없음)'}\n\n"
+        "[모델 추론]\n"
+        f"{thought if thought else '(없음)'}\n\n"
+        "위 자료 전체(본문과 추론)를 함께 보고 질문 이해·사실 정확성·완결성·표현을 종합해 "
+        "채점하세요. 근거에는 무엇을 근거로 봤는지(본문+추론 / 본문만 / 추론만)도 짧게 붙이고, "
+        "정해진 두 줄 형식으로만 답하세요."
     )
     return [
         {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
@@ -179,12 +207,13 @@ def judge_results(
     judge_model: str,
     question: str,
     results: dict[str, ChatResult | str],
-    temperature: float = 0.0,
-    max_tokens: int = 300,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, JudgeOutcome]:
     """모델별 응답을 차례로 심판에게 보냅니다(요청 수를 아끼려고 병렬로 하지 않음).
 
     results의 값이 ChatResult면 채점하고, 문자열(오류 메시지)이면 건너뜁니다.
+    temperature·max_tokens는 None이면 보내지 않습니다(심판 모델의 기본값 사용).
     """
     outcomes: dict[str, JudgeOutcome] = {}
     for model_id, result in results.items():
@@ -193,14 +222,14 @@ def judge_results(
                 model=model_id, error="응답이 없어 채점하지 않았습니다.", judge_model=judge_model
             )
             continue
-        messages = build_judge_messages(question, result.text)
+        messages = build_judge_messages(question, result.text, result.reasoning)
+        basis = basis_label(result.text, result.reasoning)
         try:
             judged = client.chat(
                 judge_model,
                 messages,
                 temperature=temperature,
                 max_tokens=max_tokens,
-                top_p=1.0,
             )
         except NimError as exc:
             outcomes[model_id] = JudgeOutcome(
@@ -208,11 +237,14 @@ def judge_results(
             )
             continue
         score, reason = parse_judge(judged.text)
+        # 근거 앞에 무엇을 채점했는지 붙입니다(표·CSV에서 바로 보이게).
+        noted = f"[{basis}] {reason}".strip() if reason else f"[{basis}]"
         outcomes[model_id] = JudgeOutcome(
             model=model_id,
             score=score,
-            reason=reason,
+            reason=noted,
             error="" if score is not None else "심판 응답에서 점수를 읽지 못했습니다.",
             judge_model=judge_model,
+            basis=basis,
         )
     return outcomes

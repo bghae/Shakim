@@ -22,7 +22,7 @@ import hashlib
 import json
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 import requests
@@ -51,6 +51,9 @@ class ModelInfo:
     id: str
     owned_by: str = ""
     created: int = 0
+    # /models가 줄 때가 있고 없을 때가 있습니다(없으면 None → 표에서 '-')
+    context_window: int | None = None     # 컨텍스트 길이(토큰)
+    supports_thinking: bool | None = None  # 추론(reasoning) 지원 여부
 
     # ---- 종류 판별 -------------------------------------------------------
     # NIM 카탈로그에는 채팅 모델과 임베딩/리랭크 모델이 섞여 있습니다.
@@ -86,6 +89,32 @@ class ModelInfo:
     def usable(self) -> bool:
         """같은 질문을 보내 비교할 수 있는 모델인가. (임베딩·리랭크·가드·검출기 제외)"""
         return self.kind in ("chat", "vision")
+
+
+def _flag_or_none(value: Any) -> bool | None:
+    """true/false·'1'/'0'·None을 bool | None으로 정리합니다."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text in ("1", "true", "yes", "y", "on"):
+        return True
+    if text in ("0", "false", "no", "n", "off"):
+        return False
+    return None
+
+
+def _int_or_none(value: Any) -> int | None:
+    """숫자·문자열·None을 int | None으로 정리합니다."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 # =====================================================================
@@ -171,7 +200,7 @@ class NimError(Exception):
         if self.kind == "bad_request":
             return "400 잘못된 요청: 모델이 이 파라미터를 받지 않을 수 있습니다." + detail
         if self.kind == "empty":
-            return "응답 본문이 비어 있습니다(모델이 빈 문자열을 돌려줌)." + detail
+            return "응답이 비어 있습니다(본문과 추론 모두 없음)." + detail
         code = f"{self.status} " if self.status else ""
         return f"HTTP 오류 {code}: {self.detail or '알 수 없는 오류'}"
 
@@ -216,9 +245,37 @@ def _detail_of(resp: Any) -> str:
 # =====================================================================
 # 실제 클라이언트
 # =====================================================================
+# 응답의 글자를 모을 때 보는 키들. 서버·모델마다 조금씩 다르게 줍니다.
+# (OpenAI 호환 서버 중에는 content가 비고 reasoning_content에만 글자가 오는 경우가 있습니다.)
+_TEXT_KEYS = ("text", "reasoning", "reasoning_content", "content")
+
+
+def _flatten_text(value: Any) -> str:
+    """content·reasoning 값을 한 문자열로 평평하게 만듭니다.
+
+    - 문자열이면 그대로
+    - 리스트면 각 항목을 이어 붙임(text parts, dict, 문자열이 섞여 와도 됨)
+    - dict면 text·reasoning·reasoning_content·content 중 문자열인 값을 모두 모음
+    받은 글자를 버리지 않는 것이 원칙입니다.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return "".join(_flatten_text(value[key]) for key in _TEXT_KEYS if key in value)
+    if isinstance(value, (list, tuple)):
+        return "".join(_flatten_text(item) for item in value)
+    return str(value)
+
+
 @dataclass
 class ChatResult:
-    """모델 한 곳의 응답 한 건."""
+    """모델 한 곳의 응답 한 건.
+
+    본문(text)과 추론(reasoning)을 따로 보관합니다. 화면 표시는 설정에 따라
+    추론을 숨길 수 있지만, 결과 객체·CSV에는 받은 원자료를 그대로 남깁니다.
+    """
 
     model: str
     text: str
@@ -227,6 +284,12 @@ class ChatResult:
     completion_tokens: int = 0
     finish_reason: str = ""
     attempts: int = 1
+    reasoning: str = ""       # 모델이 속으로 쓴 사고 과정(reasoning_content/reasoning)
+    usage: dict = field(default_factory=dict)   # 서버가 준 usage 원본
+
+    @property
+    def total_tokens(self) -> int:
+        return int(self.usage.get("total_tokens") or (self.prompt_tokens + self.completion_tokens))
 
 
 class NimClient:
@@ -299,6 +362,16 @@ class NimClient:
                     id=str(item["id"]),
                     owned_by=str(item.get("owned_by") or ""),
                     created=int(item.get("created") or 0),
+                    context_window=_int_or_none(
+                        item.get("context_window")
+                        or item.get("context_length")
+                        or item.get("max_context_length")
+                    ),
+                    supports_thinking=_flag_or_none(
+                        item.get("supports_thinking")
+                        if item.get("supports_thinking") is not None
+                        else item.get("supports_reasoning")
+                    ),
                 )
             )
         models.sort(key=lambda m: m.id.lower())
@@ -309,21 +382,31 @@ class NimClient:
         self,
         model: str,
         messages: list[dict[str, str]],
-        temperature: float = 0.2,
-        max_tokens: int = 512,
-        top_p: float = 1.0,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> ChatResult:
-        """POST /chat/completions → 응답 한 건. 실패하면 NimError."""
-        payload = {
+        """POST /chat/completions → 응답 한 건. 실패하면 NimError.
+
+        temperature·max_tokens
+            None이면 **요청에 넣지 않습니다**(모델·서버 기본값). 사용자가 /params나
+            .env로 직접 정했을 때만 값이 들어갑니다.
+        """
+        # top_p는 보내지 않습니다(0.3.0부터).
+        # 모델마다 top_p 고정값이 달라(예: kimi-k3.1-pro는 0.95 고정) 값을 넣으면
+        # 400 Validation 오류가 나므로, 서버·모델 기본값을 그대로 쓰게 둡니다.
+        # 무작위성은 필요할 때 temperature 하나로 조절합니다.
+        payload: dict = {
             "model": model,
             "messages": messages,
-            "temperature": float(temperature),
-            "max_tokens": int(max_tokens),
-            "top_p": float(top_p),
             "stream": False,   # 스트리밍 대신 한 번에 받습니다(측정이 단순해짐)
             # 스트리밍으로 바꿀 때는 stream=True로 두고 응답 본문을 한 줄씩 읽어
             # app.py에서 progress.py의 문장으로 찍으면 됩니다(이번 진행 표시 구조 재사용).
         }
+        # 출력 한도·무작위성은 사용자가 직접 지정했을 때만 넣습니다.
+        if temperature is not None:
+            payload["temperature"] = float(temperature)
+        if max_tokens is not None:
+            payload["max_tokens"] = int(max_tokens)
         last_error: NimError | None = None
         for attempt in range(1, self.max_attempts + 1):
             started = time.perf_counter()
@@ -348,29 +431,37 @@ class NimClient:
             raise NimError("empty", 200, "choices가 비어 있음")
         choice = choices[0] or {}
         message = choice.get("message") or {}
-        content = message.get("content")
-        # OpenAI 형식은 문자열이지만, 일부 서버는 [{"type":"text","text":...}] 형태로 줍니다.
-        if isinstance(content, list):
-            parts = []
-            for part in content:
-                if isinstance(part, dict):
-                    parts.append(str(part.get("text") or ""))
-                else:
-                    parts.append(str(part))
-            content = "".join(parts)
-        text = (content or "").strip()
+        # 본문과 추론을 따로 모읍니다. 추론 모델은 content가 비고
+        # reasoning_content(또는 reasoning)에만 글자가 오는 경우가 있습니다.
+        text = _flatten_text(message.get("content")).strip()
+        reasoning_raw = message.get("reasoning_content")
+        if reasoning_raw in (None, ""):
+            reasoning_raw = message.get("reasoning")
+        reasoning = _flatten_text(reasoning_raw).strip()
         usage = data.get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
+        finish_reason = str(choice.get("finish_reason") or "")
         result = ChatResult(
             model=model,
             text=text,
             latency_s=elapsed,
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
-            finish_reason=str(choice.get("finish_reason") or ""),
+            finish_reason=finish_reason,
             attempts=attempts,
+            reasoning=reasoning,
+            usage=dict(usage),
         )
-        if not text:
-            raise NimError("empty", 200, "응답 텍스트가 빔")
+        # 본문·추론이 둘 다 비었을 때만 실패입니다. 원인을 알 수 있게
+        # finish_reason(max_tokens 소진이면 'length')과 completion_tokens를 남깁니다.
+        if not text and not reasoning:
+            raise NimError(
+                "empty",
+                200,
+                f"본문·추론이 모두 빔 (finish={finish_reason or '없음'}, "
+                f"completion_tokens={result.completion_tokens})",
+            )
         return result
 
 
@@ -381,17 +472,21 @@ class NimClient:
 # 모델 ID는 실제 NIM 카탈로그에서 확인한 것들이고(2026-11-29 기준 30개 중 11개),
 # 응답 내용만 지어낸 것입니다.
 DRY_RUN_CATALOG = [
-    ModelInfo("google/gemma-3-12b-it", "google", 0),
-    ModelInfo("google/gemma-3-4b-it", "google", 0),
-    ModelInfo("minimaxai/minimax-m3.1-flash", "minimaxai", 0),
-    ModelInfo("mistralai/mistral-large-4-1t-a52b", "mistralai", 0),
-    ModelInfo("moonshotai/kimi-k3.1-pro", "moonshotai", 0),
+    ModelInfo("google/gemma-3-12b-it", "google", 0, context_window=131072),
+    ModelInfo("google/gemma-3-4b-it", "google", 0, context_window=131072),
+    ModelInfo("minimaxai/minimax-m3.1-flash", "minimaxai", 0,
+              context_window=262144, supports_thinking=True),
+    ModelInfo("mistralai/mistral-large-4-1t-a52b", "mistralai", 0, context_window=131072),
+    ModelInfo("moonshotai/kimi-k3.1-pro", "moonshotai", 0,
+              context_window=1048576, supports_thinking=True),
     ModelInfo("nvidia/ai-synthetic-video-detector", "nvidia", 0),
-    ModelInfo("nvidia/llama-3.1-nemotron-safety-guard-8b-v3", "nvidia", 0),
-    ModelInfo("nvidia/nemotron-3-ultra-550b-a55b", "nvidia", 0),
+    ModelInfo("nvidia/llama-3.1-nemotron-safety-guard-8b-v3", "nvidia", 0, context_window=131072),
+    ModelInfo("nvidia/nemotron-3-ultra-550b-a55b", "nvidia", 0,
+              context_window=131072, supports_thinking=True),
     ModelInfo("nvidia/nemotron-3.5-embed-8b", "nvidia", 0),
-    ModelInfo("nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia", 0),
-    ModelInfo("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia", 0),
+    ModelInfo("nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia", 0, context_window=32768),
+    ModelInfo("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia", 0,
+              context_window=131072, supports_thinking=True),
 ]
 
 _FAKE_OPENERS = [
@@ -442,9 +537,8 @@ class DryRunClient:
         self,
         model: str,
         messages: list[dict[str, str]],
-        temperature: float = 0.2,
-        max_tokens: int = 512,
-        top_p: float = 1.0,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> ChatResult:
         system = "\n".join(m.get("content", "") for m in messages if m.get("role") == "system")
         user = "\n".join(m.get("content", "") for m in messages if m.get("role") == "user")
@@ -457,7 +551,7 @@ class DryRunClient:
         if self.JUDGE_MARK in system:
             text = self._fake_judgement(rng, user)
         else:
-            text = self._fake_answer(rng, model, user, max_tokens)
+            text = self._fake_answer(rng, model, user, max_tokens or 512)
 
         prompt_tokens = max(1, len(user) // 2 + 20)
         completion_tokens = max(1, len(text) // 2)

@@ -17,4 +17,4 @@ NVIDIA NIM(OpenAI 호환 API)에 올라온 여러 모델에 같은 질문을 보
     app.py        대화형 REPL 본체
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

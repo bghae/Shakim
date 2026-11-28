@@ -173,7 +173,7 @@ def test_verbose_prints_waiting_lines_while_a_model_is_late(out):
 def test_params_can_turn_verbose_on_and_off(app, text):
     app.handle("/params verbose=on")
     assert app.settings.progress_verbose is True
-    assert "verbose=on" in text()
+    assert "verbose = on" in text()
     app.handle("/params verbose=off")
     assert app.settings.progress_verbose is False
     app.handle("/params verbose=아마도")     # 잘못된 값은 [오류]로 안내하고 그대로

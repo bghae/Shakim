@@ -64,8 +64,9 @@ def client_with(responses: list, **kwargs) -> tuple[NimClient, FakeSession]:
 
 def test_chat_builds_openai_compatible_request():
     client, session = client_with([FakeResponse(200, ok_payload())])
+    # temperature·max_tokens는 사용자가 직접 정했을 때만 들어갑니다(여기서는 명시).
     result = client.chat("meta/llama-3.3-70b-instruct", [{"role": "user", "content": "질문"}],
-                         temperature=0.3, max_tokens=256, top_p=0.9)
+                         temperature=0.3, max_tokens=256)
 
     call = session.calls[0]
     assert call["method"] == "POST"
@@ -82,6 +83,20 @@ def test_chat_builds_openai_compatible_request():
     assert result.completion_tokens == 34
     assert result.finish_reason == "stop"
     assert result.latency_s >= 0
+
+
+def test_payload_has_no_top_p():
+    """0.3.0부터 top_p는 요청에서 빠집니다.
+
+    모델마다 top_p 고정값이 달라 값을 보내면 400 Validation이 나기 때문입니다.
+    설정 객체에도 top_p가 없어야 하고, 기본 호출 요청에도 키가 없어야 합니다.
+    """
+    client, session = client_with([FakeResponse(200, ok_payload())])
+    client.chat("moonshotai/kimi-k3.1-pro", [{"role": "user", "content": "q"}])
+
+    payload = session.calls[0]["json"]
+    assert "top_p" not in payload
+    assert set(payload) == {"model", "messages", "stream"}
 
 
 def test_list_models_parses_and_sorts():

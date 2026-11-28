@@ -24,9 +24,11 @@ HEADERS = [
     "질문",
     "모델",
     "응답",
+    "추론",
     "응답시간(초)",
     "입력토큰",
     "출력토큰",
+    "종료사유",
     "심판점수",
     "심판근거",
     "오류",
@@ -40,6 +42,8 @@ class ResultRow:
     question: str
     model: str
     answer: str = ""
+    reasoning: str = ""      # 모델이 받은 사고 과정(reasoning_content) 원문
+    finish: str = ""         # finish_reason: stop / length(모델 상한에서 잘림) 등
     latency: float | None = None
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -58,9 +62,11 @@ class ResultRow:
             "질문": self.question,
             "모델": self.model,
             "응답": self.answer,
+            "추론": self.reasoning,
             "응답시간(초)": "" if self.latency is None else f"{self.latency:.2f}",
             "입력토큰": self.prompt_tokens or "",
             "출력토큰": self.completion_tokens or "",
+            "종료사유": self.finish,
             "심판점수": "" if self.score is None else self.score,
             "심판근거": self.reason,
             "오류": self.error,
@@ -82,11 +88,14 @@ class ResultStore:
 
     def add_answer(self, model: str, answer: str, latency: float | None,
                    prompt_tokens: int, completion_tokens: int,
-                   question: str = "", item_id: str = "", category: str = "") -> ResultRow:
+                   question: str = "", item_id: str = "", category: str = "",
+                   reasoning: str = "", finish_reason: str = "") -> ResultRow:
         return self.add(ResultRow(
             question=question or self.last_question,
             model=model,
             answer=answer,
+            reasoning=reasoning,
+            finish=finish_reason,
             latency=latency,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,

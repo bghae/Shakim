@@ -79,3 +79,23 @@ def test_judge_results_scores_each_model_and_reports_missing():
     assert outcomes["meta/llama-3.3-70b-instruct"].ok
     assert outcomes["qwen/qwen3.5-32b-instruct"].score is None
     assert "채점하지 않았습니다" in outcomes["qwen/qwen3.5-32b-instruct"].error
+
+
+def test_judge_does_not_send_top_p():
+    """심판 호출도 모델 응답과 같은 규칙으로 top_p를 보내지 않습니다."""
+
+    class RecordingClient(DryRunClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.kwargs: list[dict] = []
+
+        def chat(self, model, messages, **kwargs):
+            self.kwargs.append(kwargs)
+            return super().chat(model, messages, **kwargs)
+
+    client = RecordingClient()
+    results = {"meta/llama-3.3-70b-instruct": ChatResult("m", "답변", 1.0, 5, 5)}
+    judge.judge_results(client, "nvidia/llama-3.1-nemotron-70b-instruct", "질문", results)
+    assert client.kwargs
+    for kwargs in client.kwargs:
+        assert "top_p" not in kwargs

@@ -29,6 +29,9 @@ from nimcompare.config import (
     api_key_from_env,
     base_url_from_env,
     load_dotenv_file,
+    max_tokens_from_env,
+    show_reasoning_from_env,
+    temperature_from_env,
 )
 from nimcompare.selection import Selection
 
@@ -105,6 +108,12 @@ def main(argv: list[str] | None = None) -> int:
     settings.judge_model = args.judge or (os.environ.get("NIM_JUDGE_MODEL") or "").strip() or None
     # 진행 표시: 기본은 '도착한 모델마다 한 줄', --verbose 또는 NIM_VERBOSE=1이면 대기 줄도.
     settings.progress_verbose = bool(args.verbose) or _env_flag("NIM_VERBOSE")
+    # 추론 표시: 기본 on, .env의 NIM_SHOW_REASONING=0이면 본문만. 실행 중에는 /params reasoning=off.
+    settings.show_reasoning = show_reasoning_from_env()
+    # 출력 한도·무작위성: 기본은 보내지 않음(모델 기본).
+    # .env NIM_MAX_TOKENS·NIM_TEMPERATURE가 있을 때만 넣습니다.
+    settings.max_tokens = max_tokens_from_env()
+    settings.temperature = temperature_from_env()
 
     if args.dry_run:
         client = DryRunClient(sleep_scale=args.fake_latency)

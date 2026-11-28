@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from nimcompare.api import ChatResult, DryRunClient, NimError
 from nimcompare.app import App
-from nimcompare.config import Settings
+from nimcompare.config import Settings, load_dotenv_file
 from nimcompare.selection import Selection
 from nimcompare.store import read_csv
 
@@ -88,10 +88,68 @@ def test_judge_without_question_is_guided(app, text):
 
 def test_params_show_and_change(app, text):
     run(app, "/params")
-    assert "temperature=" in text()
+    # 인자 없이 치면 전체 목록 표(기본은 미전송).
+    assert "미전송" in text()
     run(app, "/params temperature=0.9 max_tokens=256")
     assert app.settings.temperature == 0.9
     assert app.settings.max_tokens == 256
+    assert "[변경] temperature = 0.9" in text()
+
+
+def test_params_output_no_longer_mentions_top_p(app, text):
+    run(app, "/params")
+    out = text()
+    assert "top_p" not in out
+    assert not hasattr(app.settings, "top_p")
+
+
+def test_params_top_p_only_shows_a_notice(app, text):
+    """예전 습관으로 /params top_p=0.95를 쳐도 오류가 아니라 안내만 나옵니다."""
+    run(app, "/params top_p=0.95")
+    out = text()
+    assert "더 이상 쓰지 않습니다" in out
+    assert "서버 기본값" in out
+    assert "[오류]" not in out
+    # 값은 저장되지 않고, 뒤에 출력되는 파라미터 요약에도 top_p가 없습니다.
+    assert "top_p=0.95" not in out
+    assert not hasattr(app.settings, "top_p")
+
+
+def test_params_top_p_mixed_with_other_keys(app, text):
+    run(app, "/params top_p=0.95 temperature=0.7")
+    assert app.settings.temperature == 0.7
+    assert "[변경] temperature = 0.7" in text()
+    assert "더 이상 쓰지 않습니다" in text()
+
+
+def test_params_unknown_key_is_still_an_error(app, text):
+    run(app, "/params top_k=5")
+    out = text()
+    assert "[오류]" in out
+    # 안내문에 남은 top_p를 다시 권하지 않도록 가능한 항목 목록에서도 빠졌습니다.
+    assert "top_p" not in out
+
+
+def test_settings_ignore_legacy_nim_top_p_env(monkeypatch):
+    """예전에 .env에 넣어 둔 NIM_TOP_P가 남아 있어도 앱이 죽지 않고 무시됩니다."""
+    monkeypatch.setenv("NIM_TOP_P", "0.95")
+    settings = Settings()
+    assert not hasattr(settings, "top_p")
+    assert "top_p" not in settings.describe()
+    assert "temperature=" in settings.describe()
+
+
+def test_env_file_with_legacy_nim_top_p_loads_without_error(tmp_path, monkeypatch):
+    """0.1대에 안내한 NIM_TOP_P가 .env에 그대로 남아 있는 경우의 호환성 확인."""
+    env = tmp_path / ".env"
+    env.write_text("NIM_TOP_P=0.95\nNIM_TIMEOUT=90\n", encoding="utf-8")
+    monkeypatch.delenv("NIM_TOP_P", raising=False)
+    assert load_dotenv_file(env) is True
+    try:
+        settings = Settings()
+        assert "top_p" not in settings.describe()
+    finally:
+        monkeypatch.delenv("NIM_TOP_P", raising=False)
 
 
 def test_params_timeout_reaches_the_client(app, text):
@@ -104,7 +162,7 @@ def test_params_timeout_reaches_the_client(app, text):
 def test_params_reject_bad_value(app, text):
     run(app, "/params temperature=9")
     assert "[오류]" in text()
-    assert app.settings.temperature == 0.2   # 그대로
+    assert app.settings.temperature is None   # 그대로(모델 기본)
 
 
 def test_save_without_results_is_guided(app, text):

@@ -8,6 +8,8 @@ NVIDIA NIM에 올라온 여러 모델에 **같은 질문을 동시에** 보내�
 - 여러 모델을 한 번에 골라 같은 질문을 보낼 수 있습니다(스레드로 동시 전송).
 - 응답이 **도착하는 대로** `[2/3] 모델명 완료 (3.4초)` 처럼 진행을 보여 줍니다.
   화면이 멈춘 것처럼 보이지 않고, 어느 모델이 아직 안 왔는지 알 수 있습니다.
+- 추론(reasoning) 모델은 `reasoning_content`까지 읽어 본문 아래 `[사고]` 줄로 보여 주고,
+  CSV에는 본문·추론을 **각각 다른 열**로 남깁니다. 심판도 둘을 아울러 채점합니다.
 - **`/suite`** 하나로 준비된 한국어 질문 13개를 돌려 **모델별 평균 점수·응답시간 표**를 만듭니다.
   이것이 이 도구의 핵심 산출물입니다.
 - API 키가 없어도 `--dry-run`으로 화면과 전체 흐름을 먼저 확인할 수 있습니다.
@@ -61,24 +63,24 @@ python main.py
 ```text
 $ python main.py --dry-run
 ========================================================================
- NIM 모델 비교 CLI  v0.2.0
+ NIM 모델 비교 CLI  v0.3.0
  같은 질문을 여러 모델에 보내 응답·속도·토큰·품질 점수를 나란히 봅니다.
 ========================================================================
 [모드] --dry-run: 실제 API를 부르지 않습니다. 응답은 전부 가짜입니다.
 > /models
-| 선택 |   # | 모델 ID                                | 종류   | 제공        |
-|------|-----|----------------------------------------|--------|-------------|
-|      |   1 | google/gemma-3-12b-it                  | 채팅   | google      |
-|      |   2 | google/gemma-3-4b-it                   | 채팅   | google      |
-|      |   3 | minimaxai/minimax-m3.1-flash           | 채팅   | minimaxai   |
-|      |   4 | mistralai/mistral-large-4-1t-a52b      | 채팅   | mistralai   |
-|      |   5 | moonshotai/kimi-k3.1-pro               | 채팅   | moonshotai  |
-|      |   6 | nvidia/ai-synthetic-video-detector     | 기타   | nvidia      |
-|      |   7 | nvidia/llama-3.1-nemotron-safety-guard-8b-v3 | 가드 | nvidia  |
-|      |   8 | nvidia/nemotron-3-ultra-550b-a55b      | 채팅   | nvidia      |
-|      |   9 | nvidia/nemotron-3.5-embed-8b           | 임베딩 | nvidia      |
-|      |  10 | nvidia/nemotron-3.5-lightning-30b-a3b  | 채팅   | nvidia      |
-|      |  11 | nvidia/nemotron-3.5-super-vl-120b-a12b | 비전   | nvidia      |
+| 선택 |   # | 모델 ID                                      | 종류   | 컨텍스트 | 추론 | 제공       |
+|------|-----|----------------------------------------------|--------|----------|------|------------|
+|      |   1 | google/gemma-3-12b-it                        | 채팅   |     131K |  -   | google     |
+|      |   2 | google/gemma-3-4b-it                         | 채팅   |     131K |  -   | google     |
+|      |   3 | minimaxai/minimax-m3.1-flash                 | 채팅   |     262K | 지원 | minimaxai  |
+|      |   4 | mistralai/mistral-large-4-1t-a52b            | 채팅   |     131K |  -   | mistralai  |
+|      |   5 | moonshotai/kimi-k3.1-pro                     | 채팅   |     1.0M | 지원 | moonshotai |
+|      |   6 | nvidia/ai-synthetic-video-detector           | 기타   |        - |  -   | nvidia     |
+|      |   7 | nvidia/llama-3.1-nemotron-safety-guard-8b-v3 | 가드   |     131K |  -   | nvidia     |
+|      |   8 | nvidia/nemotron-3-ultra-550b-a55b            | 채팅   |     131K | 지원 | nvidia     |
+|      |   9 | nvidia/nemotron-3.5-embed-8b                 | 임베딩 |        - |  -   | nvidia     |
+|      |  10 | nvidia/nemotron-3.5-lightning-30b-a3b        | 채팅   |      33K |  -   | nvidia     |
+|      |  11 | nvidia/nemotron-3.5-super-vl-120b-a12b       | 비전   |     131K | 지원 | nvidia     |
 총 11개 ( * = 비교 대상으로 선택됨 )
 > /use 1 3
 + 선택: google/gemma-3-12b-it
@@ -86,7 +88,7 @@ $ python main.py --dry-run
 > 훈민정음은 누가 언제 반포했나요?
 ========================================================================
 [질문] 훈민정음은 누가 언제 반포했나요?
-[전송] 2개 모델에 동시에 요청 (temperature=0.2, max_tokens=512)
+[전송] 2개 모델에 동시에 요청 (temperature=auto, max_tokens=auto)
 [진행] 응답이 도착하는 대로 [n/2] 처럼 한 줄씩 표시합니다.
 [1/2] google/gemma-3-12b-it 완료 (2.3초)
 [2/2] minimaxai/minimax-m3.1-flash 완료 (3.9초)
@@ -104,6 +106,8 @@ $ python main.py --dry-run
 말머리 없이 그냥 치면 `/ask`와 같습니다. 위 목록은 드라이런의 고정 가짜 목록이고,
 실제 실행에서 `/models`는 그때 접근 가능한 모델을 받아 옵니다(2026-11-29 기준 30개).
 목록에는 임베딩·가드·검출기 모델도 섞여 오는데, 종류가 표시되고 선택 단계에서 걸러집니다.
+`컨텍스트`·`추론` 열은 NIM `/models`가 주는 `context_window`·`supports_thinking` 값이고,
+없으면 `-`입니다. 모델을 고를 때 참고하세요(가짜 목록의 값은 시연용입니다).
 
 `[1/2] ... 완료 (2.3초)` 줄이 **응답이 도착하는 순간** 찍히는 진행 표시입니다. 도착 순서라서
 번호 순서와 다를 수 있습니다. 자세한 것은 [4절](#4-진행-상황-표시--화면이-멈춘-것처럼-보이지-않게)을 보세요.
@@ -118,14 +122,41 @@ $ python main.py --dry-run
 | `/use <번호\|ID>` | 비교 대상 모델을 **켜고 끕니다**(토글). 번호는 `/models` 기준으로 고정됩니다. | `/use 3 5` · `/use google/gemma-3-12b-it` · `/use all` · `/use clear` |
 | `/ask <질문>` 또는 그냥 입력 | 고른 모든 모델에 동시에 보내고 모델별 응답·시간·토큰을 출력합니다. | `/ask 1+1은?` |
 | `/judge [모델ID]` | 방금 질문의 응답을 심판 모델이 1~5점 채점합니다. 모델ID를 주면 심판을 바꿉니다. | `/judge` · `/judge nvidia/llama-3.1-nemotron-70b-instruct` |
-| `/save [경로]` | 지금까지의 질문·응답·점수를 CSV(UTF-8 BOM)로 저장합니다. 경로를 생략하면 `results/compare_날짜_시각.csv`. | `/save` · `/save my_test.csv` |
-| `/params [k=v ...]` | 생성 파라미터 확인/변경. | `/params temperature=0.7 max_tokens=1024` |
+| `/save [경로]` | 지금까지의 질문·응답·점수를 CSV(UTF-8 BOM)로 저장합니다. 본문과 추론은 다른 열입니다. 경로를 생략하면 `results/compare_날짜_시각.csv`. | `/save` · `/save my_test.csv` |
+| `/params [k=v ...]` | 인자가 없으면 설정 가능한 파라미터 **전체 목록과 현재값** 표를 보여 줍니다. 값을 주면 그것만 바꿉니다. `temperature`·`max_tokens`는 **직접 정했을 때만** 요청에 넣고 `auto`로 되돌립니다. `reasoning=on\|off`는 추론 표시 여부입니다. | `/params` · `/params temperature=0.2` · `/params max_tokens=4096` · `/params temperature=auto` · `/params reasoning=off` |
+| `/show params` | `/params` 목록 보기의 별칭입니다. 같은 표를 보여 줍니다. | `/show params` |
 | `/suite [ID\|분류 ...]` | 준비된 질문 묶음을 순차 실행하고 **모델별 평균 표**를 만듭니다. 인자를 주면 일부만 실행합니다. | `/suite` · `/suite 추론형` · `/suite F1 C1` |
 | `/help` · `/quit` | 도움말 · 종료 | |
 
-바꿀 수 있는 파라미터: `temperature`(0~2), `max_tokens`(16~8192), `top_p`(0~1),
+바꿀 수 있는 파라미터: `temperature`(0~2), `max_tokens`(16~262144),
 `timeout`(5~600초), `suite_delay`(0~30초, `/suite` 문항 사이 대기),
-`progress_wait`(1~60초, `verbose` 대기 줄 간격), `verbose=on|off`(대기 줄 표시).
+`progress_wait`(1~60초, `verbose` 대기 줄 간격), `verbose=on|off`(대기 줄 표시),
+`reasoning=on|off`(추론 표시, 기본 on).
+
+`temperature`·`max_tokens`는 **기본으로 보내지 않습니다.** 각 모델의 자기 기본값을 그대로
+쓰는 것이 비교에 더 공정합니다. 채점 조건을 고정하고 싶을 때만 `/params temperature=0.2`
+처럼 값을 주세요. 되돌리기는 `temperature=auto`·`max_tokens=auto`입니다.
+
+`/params`(또는 `/show params`)를 인자 없이 치키면 현재 설정이 표로 나옵니다.
+아예 보내지 않는 값은 `미전송`으로 보입니다(모델 기본값 사용).
+
+```text
+> /params
+| 파라미터      | 현재값 | 설명                        |
+|---------------|--------|-----------------------------|
+| temperature   | 미전송 | 미전송이면 모델 기본값 사용 |
+| max_tokens    | 미전송 | 출력 길이 제한              |
+| timeout       |  120   | 요청 타임아웃(초)           |
+| suite_delay   |   0    | suite 문항 사이 대기(초)    |
+| reasoning     |   on   | 추론 내용 표시              |
+| verbose       |  off   | 대기 줄 표시                |
+| progress_wait |   5    | 대기 줄 간격(초)            |
+바꾸기: /params <이름>=<값>   되돌리기: /params <이름>=auto
+```
+
+`top_p`는 0.3.0부터 요청에서 **보내지 않습니다**(모델별 고정값 차이 때문에 400 오류가 났습니다).
+`/params top_p=0.95`처럼 예전 값을 입력하면 오류 없이 "top_p는 더 이상 쓰지 않습니다.
+모델 서버 기본값을 씁니다." 안내만 나옵니다. 무작위성은 `temperature`로만 조절합니다.
 
 ---
 
@@ -137,7 +168,7 @@ $ python main.py --dry-run
 이제는 **응답이 도착하는 그 순간** 한 줄을 찍습니다.
 
 ```text
-[전송] 3개 모델에 동시에 요청 (temperature=0.2, max_tokens=512)
+[전송] 3개 모델에 동시에 요청 (temperature=auto, max_tokens=auto)
 [진행] 응답이 도착하는 대로 [n/3] 처럼 한 줄씩 표시합니다.
 [1/3] google/gemma-3-12b-it 완료 (1.6초)
 [2/3] minimaxai/minimax-m3.1-flash 실패 (429 요청 한도 초과: 무료 등급은 분당 약 40회 수준입니다...)
@@ -196,7 +227,67 @@ python main.py --dry-run --fake-latency 1 --verbose
 
 ---
 
-## 5. `/suite` — 품질 비교의 핵심
+## 5. 추론 모델 다루기 — 본문과 `reasoning`을 함께 읽기
+
+요즘 모델은 답을 쓰기 전에 **속으로 생각한 과정(reasoning)** 을 따로 돌려줍니다
+(OpenAI 호환 필드 `reasoning_content`, 서버에 따라 `reasoning`). 이 도구는 받은 글자를
+버리지 않습니다.
+
+- 본문(`content`)과 추론을 **둘 다** 읽고, 화면에는 본문 아래 `[사고]` 줄로 추론을 보여 줍니다.
+- 본문이 비고 추론만 온 경우(추론 모델이 `max_tokens`를 추론에 다 쓴 경우가 흔합니다)는
+  실패가 아니라 `[참고] 본문이 비어 추론만 왔습니다(finish=length)` 로 알리고, 받은 추론을
+  결과로 보여 줍니다.
+- 본문·추론이 **둘 다** 비었을 때만 실패이며, 이때는 `finish_reason`과 `completion_tokens`를
+  오류 줄에 함께 남겨 원인을 알 수 있게 합니다.
+- `/judge`는 본문과 추론을 하나의 응답 자료로 넣어 **종합 평가**하고, 근거 앞에
+  `[본문+추론]`·`[본문만]`·`[추론만]` 중 무엇을 봤는지 붙입니다.
+- `/save` CSV에는 `응답`과 `추론`이 **각각 다른 열**로 들어가 나중에 전체 자료를 다시 볼 수 있습니다.
+
+```text
+(1/2) nvidia/nemotron-3.5-super-vl-120b-a12b
+  [사고]
+  40통의 25%는 10통이므로 30통이 남는다. 30의 2배는 60통이므로 30통을 새로 산다...
+  [참고] 본문이 비어 추론만 왔습니다(finish=length)
+  [응답] 4.21초 | 입력 41 / 출력 512 토큰 | finish=length
+```
+
+추론 표시는 기본 **on**입니다. 화면이 길어지는 게 싫으면 끄세요.
+
+```text
+> /params reasoning=off      # 본문만 표시(본문이 비면 짧게만 알림)
+> /params reasoning=on
+```
+
+`.env`에 `NIM_SHOW_REASONING=0`을 넣어 두면 다음 실행부터 본문만 보여 줍니다.
+
+### `max_tokens`·`temperature`는 기본으로 보내지 않습니다
+
+출력 한도(`max_tokens`)와 무작위성(`temperature`)은 **각 모델의 자기 기본값**을 그대로 쓰는
+것이 기본입니다. 요청 payload에 두 키가 아예 없습니다. 모델마다 상한과 기본 temperature가
+다르고, 컨텍스트가 256K~1M인 모델도 있어서 어떤 숫자를 보내면 오히려 잘리거나 거부될 수
+있습니다. 채점 조건을 고정해야 할 때만 직접 정하세요.
+
+```text
+> /params temperature=0.2    # 이 세션에서만 무작위성을 낮게 고정
+> /params max_tokens=4096    # 이 세션에서만 출력 길이를 제한
+> /params temperature=auto   # 다시 모델 기본(보내지 않음)
+> /params max_tokens=auto
+```
+
+`.env`에 `NIM_TEMPERATURE=0.2`·`NIM_MAX_TOKENS=4096`처럼 넣어 두면 다음 실행부터 적용됩니다
+(비워 두면 기본).
+
+`max_tokens`는 본문만의 한도가 아니라 **추론 + 본문을 합친 출력 한도**입니다. 추론 모델은
+생각을 길게 쓰므로, 직접 제한을 걸 때는 추론 토큰까지 고려해 넉넉히 잡는 편이 낫습니다.
+`finish=length`가 오면 모델 상한(또는 지정한 한도)에서 잘린 것이므로 `[참고] 응답이 모델
+상한에서 잘렸습니다`가 함께 나오고, CSV `종료사유` 열에도 `length`가 남습니다.
+
+비전 모델(`nemotron-3.5-super-vl` 등)은 텍스트만 보내면 본문이 비는 경우가 있으니
+`/params max_tokens=4096`으로 올려 보고 그래도 비면 비교 목록에서 빼세요.
+
+---
+
+## 6. `/suite` — 품질 비교의 핵심
 
 같은 질문을 여러 모델에 던져도, 사람이 매번 채점하면 기준이 흔들립니다. `/suite`는 질문과
 채점 기준을 고정해 **같은 자로 잰 숫자**를 만듭니다.
@@ -255,7 +346,7 @@ python main.py --dry-run --fake-latency 1 --verbose
 
 ---
 
-## 6. 결과를 읽는 법
+## 7. 결과를 읽는 법
 
 | 지표 | 어디서 나오나 | 어떻게 읽나 |
 |---|---|---|
@@ -271,13 +362,13 @@ python main.py --dry-run --fake-latency 1 --verbose
 2. **점수 차 0.2~0.3은 잡음일 수 있습니다** — 질문 13개 평균이라 한 문항이 0.25씩 흔듭니다.
    순위가 중요하면 `/suite`를 두 번 돌려 같은 순위가 나오는지 보세요.
 3. **응답 시간은 품질이 아닙니다** — 빠른 모델이 틀린 답을 빨리 주기도 합니다. 점수와 함께 보세요.
-4. **temperature** — 기본 0.2는 재현성을 위해 낮춘 값입니다. 창의적 글쓰기를 비교할 때만 0.7~1.0.
+4. **temperature** — 기본은 보내지 않아 모델 자기값을 씁니다. 같은 조건으로 비교하려면 `/params temperature=0.2`처럼 값을 고정하세요.
 5. **429(요청 한도)** — 무료 등급은 분당 약 40회 수준이고, 실제로는 더 일찍 걸리기도 합니다.
    모델 수를 줄이거나 `/params suite_delay=2`로 간격을 두세요.
 
 ---
 
-## 7. CSV 열 설명
+## 8. CSV 열 설명
 
 `/save`와 `/suite`가 만드는 파일은 **UTF-8 BOM**이라 엑셀에서 더블클릭하면 한글이 깨지지 않습니다.
 
@@ -287,7 +378,9 @@ python main.py --dry-run --fake-latency 1 --verbose
 | 질문ID / 분류 | `/suite` 문항이면 `F1`/`사실형`, 직접 질문이면 빈칸 |
 | 질문 / 모델 | 보낸 질문과 응답한 모델 ID |
 | 응답 | 응답 전문(줄바꿈 포함, CSV 규칙대로 따옴표 처리) |
-| 응답시간(초) / 입력토큰 / 출력토큰 | 성능 지표 |
+| 추론 | 모델이 속으로 쓴 사고 과정(`reasoning_content` 원문). 화면 표시를 꺼도 저장됩니다. |
+| 응답시간(초) / 입력토큰 / 출력토큰 | 성능 지표(출력 토큰에는 추론 토큰도 포함) |
+| 종료사유 | `finish_reason`: `stop`(정상 종료) / `length`(모델·지정 한도에서 잘림) 등 |
 | 심판점수 / 심판근거 | `/judge`를 돌렸을 때 채워짐 |
 | 오류 | 실패한 경우 한국어 오류 메시지(응답은 빈칸) |
 
@@ -295,7 +388,7 @@ python main.py --dry-run --fake-latency 1 --verbose
 
 ---
 
-## 8. 폴더 구조
+## 9. 폴더 구조
 
 ```text
 nim-model-compare/
@@ -317,7 +410,7 @@ nim-model-compare/
 │   ├── suite.py           질문 13개와 통계(모델별·분류별 평균)
 │   ├── store.py           결과 누적, CSV(UTF-8 BOM) 저장
 │   └── app.py             REPL 본체(명령 처리, 동시 전송, 출력)
-├── tests/                 pytest 테스트 101개(네트워크 불필요)
+├── tests/                 pytest 테스트 151개(네트워크 불필요)
 ├── cache/                 /models 캐시(자동 생성, 커밋 안 됨)
 └── results/               CSV 결과(자동 생성, 커밋 안 됨)
 ```
@@ -326,7 +419,7 @@ nim-model-compare/
 
 ---
 
-## 9. 테스트
+## 10. 테스트
 
 네트워크와 API 키 없이 전부 돌아갑니다.
 
@@ -336,9 +429,11 @@ pytest            # 또는 python -m pytest
 ```
 
 검사 항목: 명령 파서, 모델 선택(번호/ID/토글/임베딩 거부), CSV(BOM·따옴표·점수 붙이기),
-표 정렬(한글 2칸), 심판 프롬프트·점수 파싱, HTTP 상태 코드별 오류 메시지와 재시도,
+표 정렬(한글 2칸), 심판 프롬프트·점수 파싱, HTTP 상태 코드별 오류 메시지와 재시도(요청에 `top_p`가 없는지 포함),
+응답 파싱(본문만/추론만/둘 다/둘 다 없음·parts 리스트·`finish_reason`·usage 보관), 추론 표시 on/off,
+심판의 본문+추론 종합 채점과 CSV `응답`/`추론` 두 열,
 드라이런 전체 흐름(`/models` → `/use` → 질문 → `/judge` → `/save` → `/suite`),
-진행 표시(도착 순서·카운터·실패 표시·`/suite` 문항 접두사·`verbose` 대기 줄).
+`/params`의 `top_p` 안내, `/params` 목록 표(7개 행·`미전송`·`/show params` 별칭), 진행 표시(도착 순서·카운터·실패 표시·`/suite` 문항 접두사·`verbose` 대기 줄).
 
 가짜 흐름을 눈으로 보려면:
 
@@ -348,16 +443,22 @@ python main.py --dry-run --script demo/demo_commands.txt
 
 ---
 
-## 10. 코드의 원리 메모
+## 11. 코드의 원리 메모
 
 - **NIM은 OpenAI 호환 API입니다.** `POST {base}/chat/completions`에
-  `{model, messages, temperature, max_tokens, top_p, stream}`을 JSON으로 보내면
+  `{model, messages, stream}`을 JSON으로 보내면
   `choices[0].message.content`와 `usage`가 돌아옵니다. 그래서 OpenAI SDK 없이
-  `requests`만으로 됩니다(`nimcompare/api.py`).
+  `requests`만으로 됩니다(`nimcompare/api.py`). `top_p`는 0.3.0부터 넣지 않고,
+  `temperature`·`max_tokens`도 사용자가 직접 정했을 때만 넣습니다(기본은 모델·서버 값).
+- **받은 글자는 버리지 않습니다.** `content`는 문자열일 수도, `[{type, text}, ...]` 리스트일
+  수도 있고, 추론은 `reasoning_content`(또는 `reasoning`)로 따로 올 수 있습니다.
+  `api.py`의 `_flatten_text()`가 문자열·리스트·dict를 모두 펼쳐 모으고, 본문과 추론을
+  `ChatResult`에 나란히 둡니다. `usage`·`finish_reason`도 원본 그대로 보관합니다.
 - **토큰**은 모델이 글자를 처리하는 단위입니다. 한글은 대략 1~2글자에 1토큰,
   영어는 4글자에 1토큰 정도로 잡으면 됩니다. 비용·길이 제한이 모두 토큰 기준입니다.
 - **temperature**는 다음 토큰 확률분포의 날카로움입니다. 0에 가까우면 매번 같은 답,
-  높으면 다양해지지만 틀릴 확률도 올라갑니다. 비교 실험에서는 0.0~0.3이 적당합니다.
+  높으면 다양해지지만 틀릴 확률도 올라갑니다. 이 도구는 기본으로 보내지 않고 모델 자기값을
+  쓰며, 같은 조건으로 비교할 때만 `/params temperature=0.0~0.3`처럼 고정합니다.
 - **동시 전송**은 `ThreadPoolExecutor`로 합니다. 네트워크 대기가 대부분인 작업이라
   스레드만으로 충분하고, 한 모델이 느려도 다른 모델 결과는 따로 도착합니다.
   결과는 `submit()` + `as_completed()`로 **끝난 순서대로** 받아 진행 줄을 찍고,
@@ -372,7 +473,7 @@ python main.py --dry-run --script demo/demo_commands.txt
 
 ---
 
-## 11. 문제 해결
+## 12. 문제 해결
 
 | 증상 | 원인 / 해결 |
 |---|---|
@@ -380,7 +481,13 @@ python main.py --dry-run --script demo/demo_commands.txt
 | `402` | 무료 크레딧/쿼터 소진. 결제를 추가하거나 다른 키를 씁니다. |
 | `403` | 키는 인식되지만 해당 모델 권한이 없음. 다른 모델로 시도. (예전에 시스템 환경변수에 남은 옛 키가 우선하는 경우도 있습니다: `set NVIDIA_API_KEY=` 로 지우고 다시 실행) |
 | `404` | 모델 ID 오타, 또는 계정에서 접근 불가(임베딩 모델을 채팅에 보낸 경우 등). `/models`로 ID를 다시 확인. |
+| `400 Validation: top_p is fixed at ...` | 모델이 `top_p`를 고정해 둔 경우입니다(예: `moonshotai/kimi-k3.1-pro`는 0.95 고정). 0.3.0부터는 요청에서 `top_p`를 빼서 이 오류가 나지 않습니다. 구버전이면 최신으로 받으세요(`git pull`). |
 | `429` | 요청 한도. 모델 수를 줄이거나 `/params suite_delay=2`. 몇 분 뒤 다시. |
+| 응답이 빔 — `nvidia/nemotron-3.5-super-vl-120b-a12b` | 비전 모델이라 텍스트만 보내면 본문이 빈 답이 올 수 있습니다. 0.3.0부터는 추론만 와도 `[참고]`와 함께 보여 주니 그 내용을 보고 판단하세요. `/params max_tokens=4096`으로 제한을 줘도 보고, 그래도 비면 비교 목록에서 빼세요. |
+| `[참고] 본문이 비어 추론만 왔습니다(finish=length)` | 추론 모델이 출력 한도를 추론에 다 썼습니다. `/params max_tokens=8192`처럼 넉넉히 잡아 다시 보내거나, 그 모델은 추론만 길게 하는 모델이니 비교 대상에서 빼세요. |
+| `[참고] 응답이 모델 상한에서 잘렸습니다(finish=length)` | 모델이 정한 출력 상한에서 잘렸습니다. 직접 `/params max_tokens=N`으로 제한했다면 N을 늘리거나 `/params max_tokens=auto`로 모델 기본에 맞기세요. |
+| `[사고]` 줄이 안 보임 | `/params reasoning=off`이거나 `.env`의 `NIM_SHOW_REASONING=0`입니다. `/params reasoning=on`으로 켜세요. |
+| 응답이 빔 — `z-ai/glm-5.3-flash` | `z-ai/glm-5.3` 계열은 2026-10-28 서비스 종료(HTTP 410 Gone)됐습니다. 목록에 남아 있으니 빼고 보세요. 목록은 `/models`가 주는 대로 두고, 자동으로 걸러 내는 기능은 넣지 않았습니다. |
 | 응답 시간 초과 | 큰 모델의 콜드 스타트. `/params timeout=180` 또는 다시 시도. |
 | 응답이 늦는데 화면이 조용함 | 기본은 '도착할 때마다 한 줄'입니다. 몇 초째 조용한지까지 보려면 `--verbose` 또는 `/params verbose=on`. |
 | 진행 줄이 파일에 몰려서 보임 | 이 앱은 줄마다 `flush`합니다. 그래도 그렇다면 콘솔에서 직접 실행해 보세요(`run.bat` 권장). |
@@ -389,9 +496,16 @@ python main.py --dry-run --script demo/demo_commands.txt
 | `.bat`이 깨짐 | 이 저장소의 `run.bat`은 ASCII + CRLF로 저장되어 있습니다. 편집기에서 다른 인코딩으로 저장하면 깨질 수 있으니 그대로 쓰세요. |
 | CSV를 엑셀에서 열었더니 깨짐 | 이 도구는 UTF-8 BOM으로 저장합니다. 그래도 깨지면 엑셀 → 데이터 → 텍스트/CSV에서 UTF-8 선택. |
 
+### 모델별 파라미터 고정값 차이
+
+NIM 모델 중에는 `top_p` 같은 생성 파라미터를 고정해 두고, 다른 값을 보내면 `400 Validation`으로
+거절하는 것이 있습니다(예: `moonshotai/kimi-k3.1-pro`는 `top_p`가 0.95 고정). 이 도구는 0.3.0부터
+**`top_p`를 아예 보내지 않아** 모델·서버 기본값이 그대로 쓰입니다. 무작위성은 필요할 때
+`temperature`로만 조절합니다. 예전 안내로 `.env`에 넣어 둔 `NIM_TOP_P`는 이제 읽지 않으므로(무시됩니다) 지워도 됩니다.
+
 ---
 
-## 12. 하지 않는 일
+## 13. 하지 않는 일
 
 - 키를 코드·README·CSV에 남기지 않습니다(마스킹도 하지 않고 아예 다루지 않음).
 - 돈이 드는 결제, 계정 설정 변경을 하지 않습니다.

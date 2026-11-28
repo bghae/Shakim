@@ -5,7 +5,7 @@
 살아 있는 건지, 어느 모델이 아직 안 온 건지 알 수가 없습니다.
 그래서 **응답이 도착하는 그 순간** 한 줄을 찍습니다.
 
-    [전송] 3개 모델에 동시에 요청 (temperature=0.2, max_tokens=512)
+    [전송] 3개 모델에 동시에 요청 (temperature=auto, max_tokens=auto)
     [진행] 응답이 도착하는 대로 [n/3] 처럼 한 줄씩 표시합니다.
     [1/3] google/gemma-3-12b-it 완료 (1.6초)
     [2/3] minimaxai/minimax-m3.1-flash 실패 (429 요청 한도 초과: ...)
@@ -54,15 +54,18 @@ def one_line(text: str) -> str:
     return " ".join((text or "").split())
 
 
-def send_line(total: int, temperature: float, max_tokens: int) -> str:
+def send_line(total: int, temperature: float | None = None, max_tokens: int | None = None) -> str:
     """질문을 보내기 직전의 안내 한 줄. (무엇을 했는지)
 
     Windows 콘솔 폭(80칸)을 넘지 않도록 두 줄로 나눠 찍습니다:
     이 줄(`[전송]`)과 바로 아래 `ask_hint()` 줄입니다.
+    None이면 그 값을 보내지 않는다는 뜻이라 `auto`로 짧게 표시합니다.
     """
+    temp = "auto" if temperature is None else f"{temperature:g}"
+    limit = "auto" if max_tokens is None else str(max_tokens)
     return (
         f"[전송] {total}개 모델에 동시에 요청 "
-        f"(temperature={temperature:g}, max_tokens={max_tokens})"
+        f"(temperature={temp}, max_tokens={limit})"
     )
 
 

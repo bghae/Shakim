@@ -59,6 +59,24 @@ def load_cached_catalog() -> tuple[list[ModelInfo], str]:
     return models, str(payload.get("saved_at") or "")
 
 
+def _fmt_context(value: int | None) -> str:
+    """컨텍스트 길이를 짧게: 1048576 → 1.0M, 262144 → 262K, 없으면 -."""
+    if not value:
+        return "-"
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 1_000:
+        return f"{round(value / 1_000)}K"
+    return str(value)
+
+
+def _fmt_thinking(value: bool | None) -> str:
+    """추론 지원 여부: 지원 / 미지원 / -."""
+    if value is None:
+        return "-"
+    return "지원" if value else "미지원"
+
+
 def _print_now(text: str = "") -> None:
     """기본 출력 함수. 한 줄마다 바로 내보냅니다(flush).
 
@@ -172,6 +190,9 @@ class App:
         if cmd.name == "params":
             self.cmd_params(cmd.arg)
             return
+        if cmd.name == "show":
+            self.cmd_show(cmd.arg)
+            return
         if cmd.name == "suite":
             self.cmd_suite(cmd.arg)
             return
@@ -200,12 +221,17 @@ class App:
         rows = []
         for idx, model in pairs:
             mark = "*" if self.selection.is_chosen(model.id) else " "
-            rows.append([mark, idx, model.id, model.kind_ko, model.owned_by])
+            rows.append([
+                mark, idx, model.id, model.kind_ko,
+                _fmt_context(model.context_window),
+                _fmt_thinking(model.supports_thinking),
+                model.owned_by,
+            ])
         self.say(render.render_table(
-            ["선택", "#", "모델 ID", "종류", "제공"],
+            ["선택", "#", "모델 ID", "종류", "컨텍스트", "추론", "제공"],
             rows,
-            aligns=["^", ">", "<", "<", "<"],
-            max_widths=[4, 4, 52, 6, 14],
+            aligns=["^", ">", "<", "<", ">", "^", "<"],
+            max_widths=[4, 4, 48, 6, 10, 6, 12],
         ))
         self.say(f"총 {len(pairs)}개 ( * = 비교 대상으로 선택됨 )")
         if keyword:
@@ -273,7 +299,6 @@ class App:
                     [{"role": "user", "content": question}],
                     temperature=self.settings.temperature,
                     max_tokens=self.settings.max_tokens,
-                    top_p=self.settings.top_p,
                 )
                 return model, res, time.perf_counter() - began
             except NimError as exc:
@@ -316,6 +341,27 @@ class App:
         # (/judge 채점표 같은 뒤쪽 출력이 실행마다 순서가 바뀌지 않게)
         return {model: results[model] for model in models if model in results}
 
+    def _show_answer_body(self, res: ChatResult) -> None:
+        """본문과 추론을 구분해 보여 줍니다.
+
+        - 본문이 있으면 본문을, 설정이 on이면 이어서 `[사고]` 줄로 추론을 보여 줍니다.
+        - 본문이 비고 추론만 왔으면 실패가 아니라 `[참고]` 한 줄로 알립니다.
+          (추론을 꽤 두었을 때도 그 사실은 알려야 원인을 알 수 있습니다.)
+        """
+        if res.text:
+            self.say(render.indent_block(res.text))
+        if res.reasoning and self.settings.show_reasoning:
+            self.say("  [사고]")
+            self.say(render.indent_block(res.reasoning))
+        if not res.text:
+            finish = f"finish={res.finish_reason or '없음'}"
+            if res.reasoning:
+                hint = "" if self.settings.show_reasoning else \
+                    " — /params reasoning=on 으로 추론을 볼 수 있습니다"
+                self.say(f"  [참고] 본문이 비어 추론만 왔습니다({finish}){hint}")
+            else:
+                self.say(f"  [참고] 본문이 비어 있습니다({finish})")
+
     def do_ask(self, question: str) -> None:
         models = self.selection.labels()
         if not models:
@@ -342,16 +388,20 @@ class App:
             res = results[model]
             if isinstance(res, ChatResult):
                 self.say(f"({i}/{len(models)}) {model}")
-                self.say(render.indent_block(res.text))
+                self._show_answer_body(res)
                 self.say(
                     f"  [응답] {res.latency_s:.2f}초 | 입력 {res.prompt_tokens} / "
                     f"출력 {res.completion_tokens} 토큰"
                     + (f" | finish={res.finish_reason}" if res.finish_reason else "")
                     + (f" | 시도 {res.attempts}회" if res.attempts > 1 else "")
                 )
+                if res.finish_reason == "length":
+                    self.say("  [참고] 응답이 모델 상한에서 잘렸습니다(finish=length).")
                 self.store.add_answer(
                     model, res.text, res.latency_s, res.prompt_tokens, res.completion_tokens,
                     question=question,
+                    reasoning=res.reasoning,
+                    finish_reason=res.finish_reason,
                 )
             else:
                 self.say(f"({i}/{len(models)}) {model}")
@@ -437,15 +487,40 @@ class App:
     # ---- /params --------------------------------------------------------
     def cmd_params(self, arg: str) -> None:
         if not arg.strip():
-            self.say(f"[파라미터] {self.settings.describe()}")
-            self.say("바꾸려면: /params temperature=0.7 max_tokens=1024")
+            self.show_params_table()
             return
         for key, value in commands.parse_params(arg):
+            # 없앤 파라미터(top_p)는 값이 아니라 한국어 안내만 보여 줍니다.
+            notice = self.settings.removed_notice(key)
+            if notice:
+                self.say(f"[안내] {notice}")
+                continue
             self.say(f"[변경] {self.settings.set(key, value)}")
         # timeout은 클라이언트가 실제로 쓰는 값이라 바로 옴겨 줍니다.
         if hasattr(self.client, "timeout"):
             self.client.timeout = self.settings.timeout  # type: ignore[attr-defined]
-        self.say(f"[파라미터] {self.settings.describe()}")
+
+    def show_params_table(self) -> None:
+        """설정 가능한 파라미터 전체 목록과 현재값을 표로 보여 줍니다."""
+        rows = [list(row) for row in self.settings.parameter_table()]
+        self.say(render.render_table(
+            ["파라미터", "현재값", "설명"],
+            rows,
+            aligns=["<", "^", "<"],
+            max_widths=[14, 10, 30],
+        ))
+        self.say("바꾸기: /params <이름>=<값>   되돌리기: /params <이름>=auto")
+
+    # ---- /show ---------------------------------------------------------
+    def cmd_show(self, arg: str) -> None:
+        """`/show params` — /params 목록 보기의 별칭입니다."""
+        name = (arg or "").strip().lower()
+        if name in ("params", "param", "파라미터"):
+            self.show_params_table()
+        elif not name:
+            self.say("[안내] /show params — 현재 파라미터 설정을 봅니다.")
+        else:
+            self.say(f"[안내] 모르는 항목입니다: {arg}. 지금은 /show params 만 있습니다.")
 
     # ---- /suite ---------------------------------------------------------
     def cmd_suite(self, arg: str) -> None:
@@ -487,6 +562,8 @@ class App:
                     self.store.add_answer(
                         model, res.text, res.latency_s, res.prompt_tokens, res.completion_tokens,
                         question=item.question, item_id=item.id, category=item.category,
+                        reasoning=res.reasoning,
+                        finish_reason=res.finish_reason,
                     )
                     scores = {model: (outcome.score, outcome.reason)} if outcome else {}
                     self.store.attach_scores(dict(scores))

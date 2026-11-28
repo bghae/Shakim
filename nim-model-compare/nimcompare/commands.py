@@ -8,8 +8,9 @@
     /ask <질문>           질문 전송
     그냥 입력             /ask와 같음
     /judge [모델ID]       심판 실행 또는 심판 모델 변경
-    /save [경로]          CSV 저장
-    /params [k=v ...]     파라미터 확인·변경
+    /save [경로]          CSV 저장(본문·추론 두 열)
+    /params [k=v ...]     파라미터 목록 보기·변경
+    /show params          파라미터 목록 보기(별칭)
     /suite                기본 질문 묶음 실행
     /help, /quit
 """
@@ -22,7 +23,7 @@ QUIT_ALIASES = {"/quit", "/exit", "/q"}
 HELP_ALIASES = {"/help", "/h", "?", "help"}
 
 KNOWN = {
-    "models", "use", "ask", "judge", "save", "params", "suite", "help", "quit",
+    "models", "use", "ask", "judge", "save", "params", "suite", "help", "quit", "show",
 }
 
 
@@ -110,9 +111,12 @@ HELP_TEXT = """\
   /judge [모델ID]      방금 질문의 응답들을 심판 모델에게 채점시킵니다.
                        모델ID를 주면 그 모델을 심판으로 씁니다.
   /save [경로]         지금까지의 질문·응답·점수를 CSV로 저장합니다.
-  /params [k=v ...]    생성 파라미터 확인/변경.
-                       예) /params temperature=0.7 max_tokens=1024
+  /params [k=v ...]    인자가 없으면 설정 가능한 파라미터 전체와 현재값을 표로 보여 줍니다.
+                       바꿀 때: /params temperature=0.2 max_tokens=4096
+                       되돌릴 때: /params temperature=auto  (/show params 와 같음)
                        /params verbose=on 이면 응답이 늦을 때 대기 줄도 보여 줍니다.
+                       /params reasoning=off 이면 추론 대신 본문만 보여 줍니다.
+  /show params         파라미터 목록을 봅니다(/params와 같음).
   /suite               미리 정한 한국어 질문 13개를 차례로 돌려
                        모델별 평균 점수·응답시간 표를 만듭니다.
   /help  /quit         도움말 / 종료
