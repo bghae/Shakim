@@ -22,13 +22,44 @@ NVIDIA NIM에 올라온 여러 모델에 **같은 질문을 동시에** 보내�
 
 ## 1. 5분 설치
 
-### 1-1. Windows (권장)
+### 1-1. Windows (권장) — uv 사용
 
-1. Python 3.10 이상을 설치합니다. 설치할 때 **Add python.exe to PATH**를 꼭 체크합니다.
-2. 이 폴더에서 `run.bat`을 더블클릭합니다.
-   - 처음 한 번은 `.venv` 생성과 의존성 설치를 자동으로 합니다.
+`run.bat`은 **uv**(빠른 Python 패키지 관리자)로 가상환경과 패키지를 다룹니다.
+uv는 내려받은 패키지와 Python을 자기 캐시(`UV_CACHE_DIR`)·폴더(`UV_PYTHON_INSTALL_DIR`)에
+한 번만 두고 여러 프로젝트가 나눠 씁니다. uv가 만드는 `.venv`에는 pip·setuptools도 들어가지
+않아 가볍고, 캐시를 D:에 두면 내려받는 사본이 C:에 쌓이지 않습니다. uv는 실행 파일 하나라
+설치도 간단합니다.
+
+1. uv를 설치합니다(한 번만). 설치 후 **새 터미널**을 열어야 PATH가 잡힙니다.
+
+   ```bat
+   winget install astral-sh.uv
+   ```
+
+   winget이 없으면 PowerShell에서:
+
+   ```powershell
+   powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+   확인: `uv --version`
+
+2. Python 3.10 이상이 필요하지만 따로 설치하지 않아도 됩니다. uv가 PATH의 Python을 쓰고,
+   없으면 알맞은 버전을 받아 옵니다(받는 위치는 `UV_PYTHON_INSTALL_DIR`).
+3. 이 폴더에서 `run.bat`을 더블클릭합니다.
+   - 처음 한 번은 `uv venv .venv`로 가상환경을 만들고 `uv pip install`로 의존성을 설치합니다.
+   - uv가 만든 `.venv`에는 **pip이 없습니다.** 패키지 설치는 `uv pip`로만 합니다
+     (`python -m pip install ...`을 부르면 `No module named pip`가 납니다).
    - `.env`가 없으면 안내를 띄우고 멈춥니다. 아래 1-2를 먼저 하세요.
-3. 키 없이 화면만 보려면: `run.bat --dry-run`
+4. 키 없이 화면만 보려면: `run.bat --dry-run`
+
+> 예전 `python -m venv`로 만든 `.venv`가 남아 있다면 지우고 `run.bat`을 다시 실행하세요.
+> uv가 새로 만들고, 그때부터는 uv 캐시를 씁니다. (지우지 않아도 `uv pip install`이 그
+> `.venv`에 설치해 동작은 합니다. 다만 예전에 pip으로 받은 사본은 그대로 남습니다.)
+>
+> 캐시와 `.venv`가 서로 다른 드라이브에 있으면 uv는 캐시 파일을 하드링크하지 못하고 복사합니다.
+> `run.bat`은 이때 나오는 경고를 없애려고 `UV_LINK_MODE=copy`를 기본값으로 잡아 둡니다
+> (이미 환경변수를 정해 두었다면 그 값을 그대로 씁니다).
 
 ### 1-2. API 키
 
@@ -49,12 +80,14 @@ notepad .env
 ### 1-3. 리눅스/맥에서 직접
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env      # 키 입력
-python main.py
+curl -LsSf https://astral.sh/uv/install.sh | sh    # uv 설치 (한 번만)
+uv venv .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+cp .env.example .env          # 키 입력
+.venv/bin/python main.py      # 또는 source .venv/bin/activate && python main.py
 ```
+
+uv 없이 pip으로 하려면: `python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt`
 
 ---
 
@@ -63,7 +96,7 @@ python main.py
 ```text
 $ python main.py --dry-run
 ========================================================================
- NIM 모델 비교 CLI  v0.3.0
+ NIM 모델 비교 CLI  v0.3.1
  같은 질문을 여러 모델에 보내 응답·속도·토큰·품질 점수를 나란히 봅니다.
 ========================================================================
 [모드] --dry-run: 실제 API를 부르지 않습니다. 응답은 전부 가짜입니다.
@@ -393,7 +426,7 @@ python main.py --dry-run --fake-latency 1 --verbose
 ```text
 nim-model-compare/
 ├── main.py                실행 진입점(인자 처리, .env 로드, 클라이언트 선택)
-├── run.bat                Windows 실행 스크립트(venv 생성·설치·실행)
+├── run.bat                Windows 실행 스크립트(uv로 venv 생성·설치·실행)
 ├── requirements.txt       실행 의존성(requests, python-dotenv)
 ├── requirements-dev.txt   테스트용(pytest)
 ├── .env.example           키 입력 양식(.env는 커밋 금지)
@@ -421,11 +454,19 @@ nim-model-compare/
 
 ## 10. 테스트
 
-네트워크와 API 키 없이 전부 돌아갑니다.
+네트워크와 API 키 없이 전부 돌아갑니다. 테스트용 패키지도 `uv pip`로 넣습니다
+(uv가 만든 `.venv`에는 pip이 없습니다).
+
+```bat
+rem Windows (run.bat으로 .venv를 만든 뒤)
+uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest
+```
 
 ```bash
-pip install -r requirements-dev.txt
-pytest            # 또는 python -m pytest
+# 리눅스/맥
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+.venv/bin/python -m pytest
 ```
 
 검사 항목: 명령 파서, 모델 선택(번호/ID/토글/임베딩 거부), CSV(BOM·따옴표·점수 붙이기),
@@ -483,6 +524,10 @@ python main.py --dry-run --script demo/demo_commands.txt
 | `404` | 모델 ID 오타, 또는 계정에서 접근 불가(임베딩 모델을 채팅에 보낸 경우 등). `/models`로 ID를 다시 확인. |
 | `400 Validation: top_p is fixed at ...` | 모델이 `top_p`를 고정해 둔 경우입니다(예: `moonshotai/kimi-k3.1-pro`는 0.95 고정). 0.3.0부터는 요청에서 `top_p`를 빼서 이 오류가 나지 않습니다. 구버전이면 최신으로 받으세요(`git pull`). |
 | `429` | 요청 한도. 모델 수를 줄이거나 `/params suite_delay=2`. 몇 분 뒤 다시. |
+| `[ERROR] uv not found on PATH` | uv가 설치되지 않았거나 PATH에 없습니다. `winget install astral-sh.uv`로 설치하고 **새 터미널**에서 `run.bat`을 실행하세요. 확인은 `uv --version`. |
+| `No module named pip` / `pip`이 없다고 나옴 | uv가 만든 `.venv`에는 pip이 없습니다. `uv pip install --python .venv\Scripts\python.exe -r requirements.txt`로 설치하거나 `run.bat`을 다시 실행하세요. |
+| `[ERROR] uv venv failed` | 예전 `.venv` 폴더가 깨져 있을 수 있습니다. `.venv`를 지우고 `run.bat`을 다시 실행하세요. |
+| uv가 Python을 내려받는다는 줄이 나옴 | 맞는 버전의 Python이 아직 없어서 한 번 받는 것입니다(네트워크 필요). 받는 위치는 `UV_PYTHON_INSTALL_DIR`이고, 다음 실행부터는 바로 지나갑니다. |
 | 응답이 빔 — `nvidia/nemotron-3.5-super-vl-120b-a12b` | 비전 모델이라 텍스트만 보내면 본문이 빈 답이 올 수 있습니다. 0.3.0부터는 추론만 와도 `[참고]`와 함께 보여 주니 그 내용을 보고 판단하세요. `/params max_tokens=4096`으로 제한을 줘도 보고, 그래도 비면 비교 목록에서 빼세요. |
 | `[참고] 본문이 비어 추론만 왔습니다(finish=length)` | 추론 모델이 출력 한도를 추론에 다 썼습니다. `/params max_tokens=8192`처럼 넉넉히 잡아 다시 보내거나, 그 모델은 추론만 길게 하는 모델이니 비교 대상에서 빼세요. |
 | `[참고] 응답이 모델 상한에서 잘렸습니다(finish=length)` | 모델이 정한 출력 상한에서 잘렸습니다. 직접 `/params max_tokens=N`으로 제한했다면 N을 늘리거나 `/params max_tokens=auto`로 모델 기본에 맞기세요. |
