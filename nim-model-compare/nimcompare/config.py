@@ -20,6 +20,10 @@ DEFAULT_MAX_TOKENS = 512
 DEFAULT_TOP_P = 1.0
 DEFAULT_TIMEOUT = 120.0
 
+# `/params`에서 on/off로 바꾸는 항목(키 이름 -> Settings 필드 이름).
+# 숫자 파라미터(LIMITS)와 달리 문자열 'on/off'를 받으므로 따로 둡니다.
+BOOL_PARAMS = {"verbose": "progress_verbose"}
+
 
 def env_path() -> Path:
     return PROJECT_ROOT / ".env"
@@ -70,6 +74,13 @@ class Settings:
     judge_model: str | None = None     # None이면 자동 선택
     suite_delay: float = 0.0           # /suite 문항 사이 대기(초). 레이트리밋 완화용
 
+    # ---- 진행 표시 -------------------------------------------------------
+    # 기본은 '도착한 모델마다 한 줄'(카운터 방식)만 찍습니다. 화면이 시끄럽지 않고,
+    # Windows 콘솔·리다이렉트에서도 깨지지 않습니다.
+    # progress_verbose를 켜면 응답이 늦을 때 '아직 응답 없음' 대기 줄도 함께 찍습니다.
+    progress_verbose: bool = False
+    progress_wait: float = 5.0         # verbose 대기 줄을 몇 초 간격으로 찍을지
+
     # ---- 검증 -----------------------------------------------------------
     # /params에서 key=value를 받아 하나씩 바꿉니다. 잘못된 값은 ValueError(한국어).
     LIMITS: dict[str, tuple[float, float]] = field(
@@ -79,6 +90,7 @@ class Settings:
             "max_tokens": (16, 8192),
             "timeout": (5, 600),
             "suite_delay": (0.0, 30.0),
+            "progress_wait": (1.0, 60.0),
         },
         repr=False,
     )
@@ -86,10 +98,21 @@ class Settings:
     def set(self, key: str, value: str) -> str:
         """파라미터 하나를 바꾸고 안내 문구를 돌려줍니다."""
         key = key.strip().lower()
+        # on/off 항목(verbose)을 먼저 처리합니다. 숫자가 아니어서 LIMITS보다 앞에 둡니다.
+        if key in BOOL_PARAMS:
+            word = value.strip().lower()
+            if word in ("on", "true", "1", "yes", "y", "켬", "켜기"):
+                setattr(self, BOOL_PARAMS[key], True)
+            elif word in ("off", "false", "0", "no", "n", "끔", "끄기"):
+                setattr(self, BOOL_PARAMS[key], False)
+            else:
+                raise ValueError(f"'{key}'에는 on 또는 off를 넣어야 합니다: {value!r}")
+            return f"{key} = {'on' if getattr(self, BOOL_PARAMS[key]) else 'off'}"
         if key not in self.LIMITS:
             raise ValueError(
                 f"'{key}'는 바꿀 수 없는 항목입니다. "
-                "가능: temperature, max_tokens, top_p, timeout, suite_delay"
+                "가능: temperature, max_tokens, top_p, timeout, suite_delay, "
+                "progress_wait, verbose=on|off"
             )
         lo, hi = self.LIMITS[key]
         try:
@@ -110,7 +133,8 @@ class Settings:
         return (
             f"temperature={self.temperature:g} | max_tokens={self.max_tokens} | "
             f"top_p={self.top_p:g} | timeout={self.timeout:g} | "
-            f"judge={judge} | suite_delay={self.suite_delay:g}"
+            f"judge={judge} | suite_delay={self.suite_delay:g} | "
+            f"verbose={'on' if self.progress_verbose else 'off'}"
         )
 
 

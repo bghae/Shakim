@@ -105,12 +105,14 @@ HELP_TEXT = """\
                        예) /use 3 5      /use meta/llama-3.3-70b-instruct
                        /use all  /use clear
   /ask <질문>          지금 고른 모든 모델에 같은 질문을 동시에 보냅니다.
+                       응답이 도착하는 대로 [1/3] 모델명 완료 (2.1초) 처럼 진행을 보여 줍니다.
   (그냥 입력)          /ask와 같습니다.
   /judge [모델ID]      방금 질문의 응답들을 심판 모델에게 채점시킵니다.
                        모델ID를 주면 그 모델을 심판으로 씁니다.
   /save [경로]         지금까지의 질문·응답·점수를 CSV로 저장합니다.
   /params [k=v ...]    생성 파라미터 확인/변경.
                        예) /params temperature=0.7 max_tokens=1024
+                       /params verbose=on 이면 응답이 늦을 때 대기 줄도 보여 줍니다.
   /suite               미리 정한 한국어 질문 13개를 차례로 돌려
                        모델별 평균 점수·응답시간 표를 만듭니다.
   /help  /quit         도움말 / 종료

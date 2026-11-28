@@ -321,6 +321,8 @@ class NimClient:
             "max_tokens": int(max_tokens),
             "top_p": float(top_p),
             "stream": False,   # 스트리밍 대신 한 번에 받습니다(측정이 단순해짐)
+            # 스트리밍으로 바꿀 때는 stream=True로 두고 응답 본문을 한 줄씩 읽어
+            # app.py에서 progress.py의 문장으로 찍으면 됩니다(이번 진행 표시 구조 재사용).
         }
         last_error: NimError | None = None
         for attempt in range(1, self.max_attempts + 1):

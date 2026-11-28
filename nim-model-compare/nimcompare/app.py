@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import __version__, commands, judge, render, suite
+from . import __version__, commands, judge, progress, render, suite
 from .api import ChatResult, DryRunClient, ModelInfo, NimClient, NimError
 from .commands import Command
 from .config import PROJECT_ROOT, Settings
@@ -58,6 +59,16 @@ def load_cached_catalog() -> tuple[list[ModelInfo], str]:
     return models, str(payload.get("saved_at") or "")
 
 
+def _print_now(text: str = "") -> None:
+    """기본 출력 함수. 한 줄마다 바로 내보냅니다(flush).
+
+    print는 화면(터미널)에서는 줄 단위로 바로 나가지만, 출력을 파일이나 파이프로
+    넘기면 몇 KB씩 모았다가 내보냅니다. 그러면 진행 줄이 한참 뒤에 몰려 나와
+    '지금 살아 있는지' 보려는 목적이 사라집니다. 그래서 flush=True를 씁니다.
+    """
+    print(text, flush=True)
+
+
 # =====================================================================
 # 앱
 # =====================================================================
@@ -68,7 +79,7 @@ class App:
     selection: Selection = field(default_factory=Selection)
     store: ResultStore = field(default_factory=ResultStore)
     dry_run: bool = False
-    write: object = print
+    write: object = _print_now
     running: bool = True
     catalog_note: str = ""          # 시작할 때 캐시에서 읽었으면 그 저장 시각
 
@@ -220,17 +231,42 @@ class App:
             return
         self.do_ask(question)
 
-    def _ask_all(self, question: str, models: list[str]) -> dict[str, ChatResult | str]:
+    def _ask_all(
+        self, question: str, models: list[str], context: str = ""
+    ) -> dict[str, ChatResult | str]:
         """선택된 모든 모델에 동시에 보내고, 모델별 결과(또는 오류 문자열)를 돌려줍니다.
 
         ThreadPoolExecutor를 쓰는 이유
             네트워크 대기가 대부분인 작업이라 스레드로 충분합니다.
-            한 모델이 느려도 다른 모델 결과가 먼저 끝나지만, 출력은 고른 순서대로
-            보여 주려고 전부 모은 뒤에 찍습니다.
+            한 모델이 느려도 다른 모델 결과가 먼저 끝납니다.
+
+        진행 표시(이번에 추가된 부분)
+            `pool.map()`은 '고른 순서대로' 결과를 돌려주기 때문에, 첫 모델이 늦으면
+            나머지가 다 와 있어도 아무것도 못 찍고 기다려야 했습니다. 그래서
+            `submit` + `as_completed`로 바꿔 **끝난 순서대로** 한 줄씩 찍습니다.
+            도착 순서는 매번 달라질 수 있지만, 모델명·카운터([2/3])·걸린 시간·
+            성공/실패가 보이므로 '무엇이 아직 안 왔는지'를 알 수 있습니다.
+            본문(모델별 응답 표)은 이 함수가 끝난 뒤 호출한 쪽이 고른 순서대로 그립니다.
+
+        스레드에서 print하지 않는 이유
+            여러 스레드가 동시에 print하면 줄이 섞여 깨집니다. 스레드는 결과만
+            돌려주고, 출력은 메인 스레드(이 함수를 부른 쪽)에서만 합니다.
+            그래서 '대기 중' 줄도 별도 스레드가 아니라 아래 while 루프가 직접 찍습니다.
+
+        context
+            `/suite`처럼 여러 문항을 도는 중이면 "[질문 3/13]" 같은 접두사를 넘깁니다.
         """
         results: dict[str, ChatResult | str] = {}
+        total = len(models)
+        started = time.perf_counter()
 
-        def call(model: str) -> tuple[str, ChatResult | str]:
+        def call(model: str) -> tuple[str, ChatResult | str, float]:
+            """모델 하나 호출. 실패해도 예외를 밖으로 던지지 않고 문자열로 돌려줍니다.
+
+            걸린 시간을 함께 돌려주는 이유: 실패에는 응답 시간(latency_s)이 없어서
+            진행 줄에 쓸 시간을 여기서 재 둡니다.
+            """
+            began = time.perf_counter()
             try:
                 res = self.client.chat(  # type: ignore[attr-defined]
                     model,
@@ -239,16 +275,46 @@ class App:
                     max_tokens=self.settings.max_tokens,
                     top_p=self.settings.top_p,
                 )
-                return model, res
+                return model, res, time.perf_counter() - began
             except NimError as exc:
-                return model, exc.user_message()
+                return model, exc.user_message(), time.perf_counter() - began
             except Exception as exc:  # 예상 밖 오류도 한 모델만 실패하게
-                return model, f"예상치 못한 오류: {exc}"
+                return model, f"예상치 못한 오류: {exc}", time.perf_counter() - began
 
-        with ThreadPoolExecutor(max_workers=max(1, min(len(models), 8))) as pool:
-            for model, result in pool.map(call, models):
-                results[model] = result
-        return results
+        done = 0
+        with ThreadPoolExecutor(max_workers=max(1, min(total, 8))) as pool:
+            futures = {pool.submit(call, model): model for model in models}
+            remaining = list(futures)
+            # verbose가 아니면 timeout=None → 결과가 오는 즉시 as_completed가 깨어납니다.
+            # verbose면 일정 시간마다 깨어나 '아직 응답 없음' 줄을 찍습니다.
+            interval = self.settings.progress_wait if self.settings.progress_verbose else None
+            while remaining:
+                try:
+                    for future in as_completed(remaining, timeout=interval):
+                        remaining.remove(future)
+                        model, result, elapsed = future.result()
+                        results[model] = result
+                        done += 1
+                        # 성공이면 본문에 찍히는 [응답] 시간과 같은 값을 씁니다(숫자가 서로 맞도록).
+                        # 실패면 응답 시간이 없으니 요청을 걸어 둔 시간을 씁니다.
+                        if isinstance(result, ChatResult):
+                            self.say(progress.arrival(
+                                context, done, total, model, result.latency_s))
+                        else:
+                            self.say(progress.arrival(
+                                context, done, total, model, elapsed, str(result)))
+                except FuturesTimeoutError:
+                    # 정해진 시간 동안 아무것도 도착하지 않았습니다. 아래에서 대기 줄을 찍습니다.
+                    pass
+                if remaining and interval is not None:
+                    self.say(progress.waiting(
+                        context,
+                        time.perf_counter() - started,
+                        [futures[f] for f in remaining],
+                    ))
+        # 도착 순서로 찍었지만, 돌려주는 dict는 '고른 순서'로 다시 정렬합니다.
+        # (/judge 채점표 같은 뒤쪽 출력이 실행마다 순서가 바뀌지 않게)
+        return {model: results[model] for model in models if model in results}
 
     def do_ask(self, question: str) -> None:
         models = self.selection.labels()
@@ -261,8 +327,10 @@ class App:
         self.store.last_item_id = ""
         self.rule("=")
         self.say(f"[질문] {question}")
-        self.say(f"[전송] {len(models)}개 모델에 동시에 요청 (temperature={self.settings.temperature:g}, "
-                 f"max_tokens={self.settings.max_tokens})")
+        # 보내기 직전 안내: 몇 개에 보냈고, 화면에 무엇이 찍힐지 먼저 알려 줍니다.
+        self.say(progress.send_line(
+            len(models), self.settings.temperature, self.settings.max_tokens))
+        self.say(progress.ask_hint(len(models)))
         started = time.perf_counter()
         results = self._ask_all(question, models)
         self.last_results = results
@@ -404,10 +472,13 @@ class App:
 
         records: list[suite.SuiteRecord] = []
         for n, item in enumerate(items, start=1):
+            context = progress.question_context(n, len(items))
             self.say("")
-            self.say(f"[{n}/{len(items)}] {item.id} ({item.category})")
+            self.say(progress.question_start(n, len(items), item.id, item.category))
             self.say(f"  Q. {render.truncate(item.question.replace(chr(10), ' '), 100)}")
-            results = self._ask_all(item.question, models)
+            # 모델별 도착 줄 앞에 [질문 n/13]을 붙여, 어느 문항의 응답인지 함께 보이게 합니다.
+            results = self._ask_all(item.question, models, context=context)
+            self.say(progress.judging(context, len(results), judge_model))
             outcomes = judge.judge_results(self.client, judge_model, item.question, results)
             for model in models:
                 res = results.get(model)

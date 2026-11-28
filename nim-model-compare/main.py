@@ -8,6 +8,7 @@
     --fake-latency 초      드라이런에서 실제로 기다릴 배율(0이면 즉시, 표에는 시간이 찍힘)
     --timeout 초           요청 타임아웃(기본 120)
     --judge 모델ID         심판 모델을 미리 지정
+    --verbose              응답이 늦을 때 '아직 응답 없음' 대기 줄도 함께 표시
     --script 파일          파일에 적힌 명령을 차례로 실행하고 끝냄(비대화형)
 """
 
@@ -57,10 +58,20 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"요청 타임아웃 (기본 {DEFAULT_TIMEOUT:g})")
     parser.add_argument("--judge", default=None, metavar="모델ID",
                         help="심판 모델 ID를 미리 지정")
+    parser.add_argument("--verbose", action="store_true",
+                        help="응답이 늦을 때 '아직 응답 없음' 대기 줄도 함께 표시")
     parser.add_argument("--script", default=None, metavar="파일",
                         help="명령이 적힌 파일을 순서대로 실행하고 종료")
     parser.add_argument("--version", action="version", version=f"nim-model-compare {__version__}")
     return parser
+
+
+def _env_flag(name: str) -> bool:
+    """.env/환경변수의 켬끔 값을 bool로. '1', 'true', 'on', 'yes'를 켜진 것으로 봅니다.
+
+    NIM_VERBOSE=1 처럼 .env에 넣어 두면 명령줄에 --verbose를 매번 쓰지 않아도 됩니다.
+    """
+    return (os.environ.get(name) or "").strip().lower() in ("1", "true", "on", "yes")
 
 
 def _safe_stdout() -> None:
@@ -92,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     settings.timeout = float(timeout)
     # 우선순위: 명령줄 --judge > .env의 NIM_JUDGE_MODEL > 자동 선택
     settings.judge_model = args.judge or (os.environ.get("NIM_JUDGE_MODEL") or "").strip() or None
+    # 진행 표시: 기본은 '도착한 모델마다 한 줄', --verbose 또는 NIM_VERBOSE=1이면 대기 줄도.
+    settings.progress_verbose = bool(args.verbose) or _env_flag("NIM_VERBOSE")
 
     if args.dry_run:
         client = DryRunClient(sleep_scale=args.fake_latency)
