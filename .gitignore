@@ -1,0 +1,13 @@
+# 실행 부산물과 키는 올리지 않습니다.
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+cache/
+results/
+*.log
+.DS_Store

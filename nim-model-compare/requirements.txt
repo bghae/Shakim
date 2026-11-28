@@ -1,0 +1,5 @@
+# NIM 모델 비교 CLI — 실행에 필요한 것만
+# Python 3.10 이상. (표준 라이브러리 csv/json/threading만으로 대부분 처리합니다)
+
+requests>=2.31        # NIM(OpenAI 호환) HTTP 호출
+python-dotenv>=1.0    # .env 읽기 (없어도 내장 파서로 동작합니다)

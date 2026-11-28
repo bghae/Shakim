@@ -1,0 +1,18 @@
+# 키와 개인 파일은 절대 올리지 않습니다.
+.env
+.env.*
+!.env.example
+
+# 실행 부산물
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+cache/
+results/
+*.log
+
+# 편집기
+.vscode/
+.idea/

@@ -1,0 +1,3 @@
+# 개발용(테스트 포함) — 실행만 할 때는 필요 없습니다.
+-r requirements.txt
+pytest>=8.0
