@@ -6,6 +6,7 @@
 | 폴더 | 무엇인가 | 시작하기 |
 |---|---|---|
 | [`nim-model-compare/`](nim-model-compare/) | NVIDIA NIM에 올라온 여러 모델에 같은 질문을 보내 응답·속도·토큰·품질 점수를 비교하는 대화형 CLI (Python) | `cd nim-model-compare` → `run.bat` (Windows) 또는 `python main.py` |
+| [`dsh-experiments/`](dsh-experiments/) | deepseek-harness(dsh)의 플러그인 조합·컨텍스트 제어를 실험하는 `--patch` 오버레이와 해설 (YAML/Markdown) | `cd dsh-experiments` → `README.md` → `dsh --profile web --patch overlays/03-spill-4000.patch.yml` |
 
 앞으로 실습이 늘면 이 표에 한 줄씩 추가합니다.
 

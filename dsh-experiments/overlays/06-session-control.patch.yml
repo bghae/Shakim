@@ -1,0 +1,8 @@
+# 실험 ⑥ 세션 간 메시지 도구 켜기 (dsh-tool-session-control)
+# 웹 번들이 disabled: true로 두고 있는 행을 켠다. 켜면 어떤 에이전트든
+# (서브에이전트 포함) 웹 세션 컨트롤러가 열 수 있는 다른 일반 세션에
+# 지시/결과를 보낼 수 있다 (session_send_message).
+# 사용: dsh web --patch <이 파일>   (문서상 프로필 패치를 고쳤을 때는 재시작 필요)
+# 되돌리기: 이 파일 없이 다시 실행
+- id: tool-session-control
+  disabled: false

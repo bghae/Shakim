@@ -1,0 +1,198 @@
+# 실험 ⑧ Gemini CLI · OpenCode · Hermes를 ACP 자식으로 붙이기 (dsh-subagent-acp)
+# ------------------------------------------------------------------------------
+# 구조: 한 장에 두 평면을 같이 넣는다.
+#   (1) 호스트 평면   - dsh-subagent-acp 행 3개. 에이전트마다 providerName을 다르게 준다.
+#                       (subagent-acp 인스턴스 하나는 command 하나만 띄운다)
+#   (2) 에이전트 평면 - 표준 프리셋 복제본(Exp · ACP 3 agents)의 delegation 그룹에
+#                       dsh-tool-subagent 행 3개를 넣어 모델에게 툴 3개를 노출한다.
+#                       provider 값이 위 providerName과 짝을 이룬다.
+# sources: @deepseek-ai/dsh-web-app 0.2.3-alpha.3 presets/standard.patch.yml 복제
+#          @deepseek-ai/dsh-subagent-acp / @deepseek-ai/dsh-tool-subagent README
+# 사용: dsh --profile web --patch <이 파일>  → 새 세션에서 프리셋 'Exp · ACP 3 agents' 선택
+# 되돌리기: 이 파일 없이 다시 실행 (프로필 파일은 건드리지 않는다)
+#
+# 주의
+# - dsh-subagent-acp는 base/web-app 번들의 의존성이 아니다. dsh 체크아웃(모노레포)에서
+#   pnpm으로 돌리면 워크스페이스 패키지로 해석되지만, npm으로 dsh만 설치한 환경이라면
+#   @deepseek-ai/dsh-subagent-acp를 따로 설치해야 한다.
+# - permission: reject | allow  (기본 reject = 자식의 권한 요청을 자동 거절)
+#   코드 수정까지 맡기려면 allow. 자식이 파일을 쓰고 명령을 실행하게 되므로 신중히.
+# - ACP 백엔드는 agentPreset·agentOptions·maxDepth 같은 시작 시 능력을 광고하지 않는다.
+#   그래서 tool 행에 maxDepth: 'provider-managed'를 적었다(숫자를 보내면 거부된다).
+#   modelSelection/modelDiscovery를 붙여도 마운트가 실패한다.
+# - 자식 CLI 인증은 각자 것이 쓰인다: opencode auth login / hermes acp --check /
+#   gemini 로그인 또는 환경변수 전달(부모의 자격증명 형태 변수는 자식에게서 지워진다).
+- insert:
+    # --- 호스트 평면: ACP 자식 프로세스 3종 (에이전트마다 providerName이 달라야 한다) ---
+    - id: subagent-acp-gemini
+      name: '@deepseek-ai/dsh-subagent-acp'
+      config:
+        providerName: gemini
+        command: gemini
+        args: ['--acp']
+        permission: reject
+    - id: subagent-acp-opencode
+      name: '@deepseek-ai/dsh-subagent-acp'
+      config:
+        providerName: opencode
+        command: opencode
+        args: ['acp']
+        permission: reject
+    - id: subagent-acp-hermes
+      name: '@deepseek-ai/dsh-subagent-acp'
+      config:
+        providerName: hermes
+        command: hermes
+        args: ['acp']
+        permission: reject
+    - id: preset-exp-acp3
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        name: 'Exp · ACP 3 agents'
+        id: exp-acp3
+        order: 90
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a coding agent powered by the {{model}} model.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+              - id: tool-subagent-acp-gemini
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: gemini
+                  toolName: subagent_gemini
+                  maxDepth: 'provider-managed'
+              - id: tool-subagent-acp-opencode
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: opencode
+                  toolName: subagent_opencode
+                  maxDepth: 'provider-managed'
+              - id: tool-subagent-acp-hermes
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: hermes
+                  toolName: subagent_hermes
+                  maxDepth: 'provider-managed'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: tool-cordis
+            name: '@deepseek-ai/dsh-tool-cordis'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
+          - id: tool-plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
+            disabled: true
