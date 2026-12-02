@@ -18,8 +18,10 @@
 | `overlays/05-preset-exp-compact50.patch.yml` | 자동 압축 임계 0.8 → 0.5, 보존 0.16 → 0.3 |
 | `overlays/06-session-control.patch.yml` | 세션 간 메시지 도구 활성화 |
 | `overlays/07-acp-3agents.patch.yml` | Gemini CLI · OpenCode · Hermes를 ACP 자식으로 붙이기 |
+| `overlays/08-standard-minimal-acp.patch.yml` | 기존 standard·minimal 프리셋에 `agy acp` · `opencode acp` · `hermes acp` 위임 툴 3종 추가 |
 
-`03`~`07`은 모두 독립적으로 쓸 수 있고, 한 번에 하나만 얹는 것을 전제로 만들었습니다.
+`03`~`06`은 모두 독립적으로 쓸 수 있고, `07`·`08`은 프리셋을 새로 만들거나 다시 선언하므로
+각각 따로 얹는 것을 전제로 만들었습니다. 어느 쪽이든 한 번에 한 장만 얹습니다.
 
 ## 1. 구조 — 코어가 아니라 겹쳐 쌓은 패치 레이어
 
@@ -85,13 +87,14 @@ id가 호스트 평면과 프리셋 자식 양쪽에 존재합니다. 패치 문
 | `04-preset-exp-nopruner` | 표준 프리셋 복제본에서 `tool-result-pruner` 한 줄 제거 | `dsh-compaction-tool-result-pruner` | 압축이 요약만으로 버티는지 확인. 요약 손실(경로·에러 문자열) 관찰 |
 | `05-preset-exp-compact50` | `compaction-basic`의 `thresholdRatio` 0.5, `retainRatio` 0.3 | `dsh-compaction-basic` | 더 이른 압축, 최근 30% 원문 유지. 요약 비용·지연과 품질의 손익분기점 탐색 |
 | `06-session-control` | `tool-session-control`의 `disabled: true` → `false` | `dsh-tool-session-control` | `session_send_message`로 다른 일반 세션에 지시·결과 전달 |
-| `07-acp-3agents` | `subagent-acp` 프로바이더 3개 + 그 툴을 담은 프리셋 | `dsh-subagent-acp`, `dsh-tool-subagent` | Gemini CLI·OpenCode·Hermes에 위임하는 툴 3개 노출 |
+| `07-acp-3agents` | `subagent-acp` 프로바이더 3개 + 그 툴을 담은 새 프리셋(`Exp · ACP 3 agents`) | `dsh-subagent-acp`, `dsh-tool-subagent` | Gemini CLI·OpenCode·Hermes에 위임하는 툴 3개 노출 |
+| `08-standard-minimal-acp` | `subagent-acp` 프로바이더 3개(`agy`·`opencode`·`hermes`) + **기존 `standard`·`minimal` 프리셋을 같은 id로 다시 선언**해 delegation 그룹에 위임 툴 3개 추가 | `dsh-subagent-acp`, `dsh-tool-subagent`, `dsh-agent-preset` | 새 프리셋을 만들지 않고 원래 쓰던 standard·minimal에서 바로 `subagent_antigravity`·`subagent_opencode`·`subagent_hermes` 사용 |
 
 ### 되돌리는 방법
 
 오버레이는 프로필 파일을 건드리지 않으므로, **`--patch` 옵션을 빼고 다시 실행하면 끝**입니다.
-`04`, `05`, `07`이 만드는 프리셋은 그 실행에서만 보이고, 세션별 프리셋 선택도 새 세션에서
-다시 고르면 됩니다(기존 세션은 원래 프리셋을 유지).
+`04`, `05`, `07`이 추가하는 프리셋과, `08`이 다시 선언하는 `standard`·`minimal`은 그 실행에서만
+보이고, 세션별 프리셋 선택도 새 세션에서 다시 고르면 됩니다(기존 세션은 원래 프리셋을 유지).
 
 프로필에 남기고 싶을 때만 `%USERPROFILE%\.dsh\profiles\web\cordis.patch.yml` 끝에 같은
 항목을 덧붙입니다. 기존 내용은 지우지 말고 뒤에 붙이고, 프로필 패치를 고쳤을 때는
@@ -118,8 +121,9 @@ pnpm dsh --profile web --dump-config | Out-File -Encoding utf8 dump-now.yml
 Select-String -Path dump-now.yml -Pattern 'preset-standard' -Context 0,40
 ```
 
-`04`, `05`, `07`은 프리셋을 추가하므로, 실행한 뒤 **새 세션에서 해당 프리셋을 골라야**
-효과가 나타납니다(설정 → General → Coding Tools를 켜야 실험용 프리셋이 목록에 보입니다).
+`04`, `05`, `07`은 프리셋을 추가하고 `08`은 `standard`·`minimal`을 덮어쓰므로, 실행한 뒤
+**새 세션에서 해당 프리셋(`08`은 기존 standard 또는 minimal)을 골라야** 효과가 나타납니다
+(설정 → General → Coding Tools를 켜야 실험용 프리셋이 목록에 보입니다).
 
 > `04`와 `05`의 `skill-filesystem.customSkillDirs`에는 특정 체크아웃 경로
 > (`D:/project/pickle_proj/deepseek_harness/...`)가 적혀 있습니다. 설치 위치가 다르면 그
@@ -198,6 +202,27 @@ pnpm dsh --profile web --patch ".\dsh-experiments\overlays\07-acp-3agents.patch.
   찾아 `command`에 넣습니다.
 - `dsh-subagent-acp`는 대화의 확정된 `agent_message_chunk` 텍스트만 수집합니다. 사고 과정과
   툴 활동은 자식 세션 로그에만 남습니다.
+
+### 08 — 새 프리셋 없이 원래 프리셋에 얹기 (`08-standard-minimal-acp`)
+
+`07`은 프리셋을 하나 더 만들어 목록에서 골라야 하지만, `08`은 **원래 쓰던 standard·minimal을
+같은 id로 다시 선언하면서** delegation 그룹 끝에 위임 툴 3개만 덧붙입니다. 새 프리셋을 고르지
+않아도 되고, minimal(툴이 거의 없는 프리셋)에도 위임 툴만 얹어 쓸 수 있습니다.
+
+| providerName | command | args | 비고 |
+|---|---|---|---|
+| `antigravity` | `agy` | `acp` | Gemini CLI가 Antigravity CLI(`agy`)로 바뀌어 백엔드를 `agy acp`로 둠. 설치 확인 `agy acp --help`, 로그인 `agy acp --login` 또는 대화형 `agy` 1회 |
+| `opencode` | `opencode` | `acp` | 먼저 `opencode auth login` |
+| `hermes` | `hermes` | `acp` | ACP extra 설치 필요(`hermes acp --check`) |
+
+```powershell
+pnpm dsh --profile web --patch ".\dsh-experiments\overlays\08-standard-minimal-acp.patch.yml"
+```
+
+`07`과 달리 프리셋 자식 목록을 통째로 다시 선언하므로, dsh 업그레이드가 바꾼 standard·minimal
+기본값은 자동으로 따라오지 않습니다(2장의 함정과 같은 이유). 그리고 `07`과는
+`subagent-acp-opencode`·`subagent-acp-hermes` 행 id가 겹치므로, 둘 중 한 장만 얹는 것을
+권합니다.
 
 ## 7. 무엇을 보고 판단할까
 
