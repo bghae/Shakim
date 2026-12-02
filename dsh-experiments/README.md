@@ -19,6 +19,7 @@
 | `overlays/06-session-control.patch.yml` | 세션 간 메시지 도구 활성화 |
 | `overlays/07-acp-3agents.patch.yml` | Gemini CLI · OpenCode · Hermes를 ACP 자식으로 붙이기 |
 | `overlays/08-standard-minimal-acp.patch.yml` | 기존 standard·minimal 프리셋에 `agy acp` · `opencode acp` · `hermes acp` 위임 툴 3종 추가 |
+| `overlays/09-standard-minimal-acp-nohermes.patch.yml` | `08`에서 hermes를 주석 처리한 2종(`agy` · `opencode`) 버전. opencode는 실제 `.exe` 경로, permission은 `allow` |
 
 `03`~`06`은 모두 독립적으로 쓸 수 있고, `07`·`08`은 프리셋을 새로 만들거나 다시 선언하므로
 각각 따로 얹는 것을 전제로 만들었습니다. 어느 쪽이든 한 번에 한 장만 얹습니다.
@@ -89,6 +90,7 @@ id가 호스트 평면과 프리셋 자식 양쪽에 존재합니다. 패치 문
 | `06-session-control` | `tool-session-control`의 `disabled: true` → `false` | `dsh-tool-session-control` | `session_send_message`로 다른 일반 세션에 지시·결과 전달 |
 | `07-acp-3agents` | `subagent-acp` 프로바이더 3개 + 그 툴을 담은 새 프리셋(`Exp · ACP 3 agents`) | `dsh-subagent-acp`, `dsh-tool-subagent` | Gemini CLI·OpenCode·Hermes에 위임하는 툴 3개 노출 |
 | `08-standard-minimal-acp` | `subagent-acp` 프로바이더 3개(`agy`·`opencode`·`hermes`) + **기존 `standard`·`minimal` 프리셋을 같은 id로 다시 선언**해 delegation 그룹에 위임 툴 3개 추가 | `dsh-subagent-acp`, `dsh-tool-subagent`, `dsh-agent-preset` | 새 프리셋을 만들지 않고 원래 쓰던 standard·minimal에서 바로 `subagent_antigravity`·`subagent_opencode`·`subagent_hermes` 사용 |
+| `09-standard-minimal-acp-nohermes` | `08`과 같되 hermes 행 3곳(호스트 1 + 툴 2)을 주석 처리해 **`agy`·`opencode` 2종만** 남김 | `dsh-subagent-acp`, `dsh-tool-subagent`, `dsh-agent-preset` | DSH의 Windows Job 격리에서 hermes `session/new`가 멈추는 환경을 피해 2종만 쓸 때. opencode는 `.exe` 절대 경로, permission은 `allow`(자식이 파일·명령 사용) |
 
 ### 되돌리는 방법
 
@@ -223,6 +225,25 @@ pnpm dsh --profile web --patch ".\dsh-experiments\overlays\08-standard-minimal-a
 기본값은 자동으로 따라오지 않습니다(2장의 함정과 같은 이유). 그리고 `07`과는
 `subagent-acp-opencode`·`subagent-acp-hermes` 행 id가 겹치므로, 둘 중 한 장만 얹는 것을
 권합니다.
+
+### 09 — hermes를 뺀 2종 버전 (`09-standard-minimal-acp-nohermes`)
+
+DSH는 자식을 Windows Job 객체에 넣는데, hermes는 그 안에서 `CREATE_BREAKAWAY_FROM_JOB`을
+허용받지 못해 gateway를 띄우지 못하고 `session/new`가 무응답으로 멈춥니다(`windows_breakaway_unavailable`,
+WinError 5 — cmd 콘솔에서 직접 실행하면 정상). hermes 쪽도 Job이 breakaway를 거부하는 환경에서는
+gateway 시작을 거부한다고 문서에 적어 둔 설계 이슈라, `09`는 hermes 행 3곳을 주석 처리하고
+`agy`·`opencode` 2종만 남긴 판본입니다. hermes는 cmd에서 직접 씁니다.
+
+`08`과 달라진 점은 세 가지입니다.
+
+- hermes 호스트 행 1개 + 툴 행 2개를 주석 처리 (재활성화는 주석 해제)
+- `opencode`의 `command`를 실제 `.exe` 절대 경로로 — DSH의 실행 파일 탐색이 확장자 없는 명령에
+  `.com`/`.exe`만 시도해서, npm 전역 설치가 만드는 `.cmd` 심(`opencode`)으로는 `spawn opencode ENOENT`
+- `permission: reject` → `allow` (자식이 파일을 쓰고 명령을 실행하게 함)
+
+```powershell
+pnpm dsh --profile web --patch ".\dsh-experiments\overlays\09-standard-minimal-acp-nohermes.patch.yml"
+```
 
 ## 7. 무엇을 보고 판단할까
 
