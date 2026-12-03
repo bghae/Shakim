@@ -1,0 +1,18 @@
+# 실행 부산물과 내려받은 것들은 올리지 않습니다.
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# 공식 저장소 체크아웃(01_install 이 클론)
+vendor/
+
+# 모델 체크포인트(수 GB)
+checkpoints/
+
+# 실행 결과·로그·중간 산출물
+results/
+logs/
+build/
+
+.DS_Store

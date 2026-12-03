@@ -1,0 +1,191 @@
+"""01단계: 가상환경에 PyTorch(CUDA)와 공식 런타임 의존성, 공식 저장소를 준비.
+
+왜 이렇게 나누어 설치하는가 (중요)
+----------------------------------
+공식 `inference/requirements.txt` 에는 `torch==2.10.0`, `torchvision==0.25.0` 이 들어 있습니다.
+PyPI 의 Windows 용 torch 휠은 **CPU 전용**입니다. 그래서
+   (1) CUDA 휠을 공식 인덱스(download.pytorch.org/whl/cu128)에서 먼저 설치하고,
+   (2) requirements 에서 torch·torchvision 줄만 빼고 나머지를 설치합니다.
+이 순서를 지키지 않으면 CUDA 빌드가 CPU 빌드로 덮여서,
+`torch.cuda.is_available()` 이 False 가 되고 모델을 GPU 에 못 올립니다.
+(예전 NIM 프로젝트에서 겪은 것과 같은 함정입니다.)
+
+이 단계가 하는 일
+-----------------
+1) uv / git 확인
+2) torch + torchvision (CUDA 12.8 휠) 설치
+3) requirements-notorch.txt 로 나머지 의존성 설치
+4) 공식 저장소 클론(이미 있으면 pull)
+5) 검증: torch CUDA 사용 가능 여부, 핵심 패키지 import, 공식 CLI --help 드라이런
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from wepm_common import (  # noqa: E402
+    BUILD_DIR, CUDA_TAG, ROOT, VENDOR_DIR, VENDOR_INFERENCE, VENV_PY, Step,
+)
+
+TORCH_PACKAGES = ("torch", "torchvision")
+REPO_URL = "https://github.com/Tencent/WePocketModel"
+
+
+def split_package(line: str) -> str:
+    """`torch==2.10.0  # 주석` -> `torch` (패키지 이름만)."""
+    name = line.split("#", 1)[0].strip()
+    for sep in ("==", ">=", "<=", "~=", "!=", ">", "<", "[", " ", ";"):
+        name = name.split(sep, 1)[0]
+    return name.strip().lower()
+
+
+def write_filtered_requirements() -> Path:
+    """torch·torchvision 줄을 뺀 requirements 파일을 build/ 에 만듭니다.
+
+    vendor 폴더는 공식 그대로 두고(업데이트 시 충돌 없음), 우리가 만든 사본만 씁니다.
+    """
+    source = VENDOR_INFERENCE / "requirements.txt"
+    if not source.is_file():
+        raise SystemExit(f"공식 requirements.txt 가 없습니다: {source}")
+    kept, dropped = [], []
+    for raw in source.read_text(encoding="utf-8").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            kept.append(raw)
+            continue
+        if split_package(raw) in TORCH_PACKAGES:
+            dropped.append(raw.strip())
+            continue
+        kept.append(raw)
+    target = BUILD_DIR / "requirements-notorch.txt"
+    header = [
+        "# 01_install.py 가 자동 생성한 파일입니다(직접 고치지 마세요).",
+        "# 원본: vendor/WePocketModel/inference/requirements.txt",
+        "# torch/torchvision 은 CUDA 휠로 따로 설치하므로 아래에서 제외했습니다:",
+        *[f"#   - {line}" for line in dropped],
+        "",
+    ]
+    target.write_text("\n".join(header + kept) + "\n", encoding="utf-8")
+    return target
+
+
+def main() -> int:
+    step = Step("01-install", "venv 패키지 설치 · 공식 저장소 준비")
+    step.banner(f"CUDA 휠: {CUDA_TAG}   python: {VENV_PY}")
+
+    if not VENV_PY.is_file():
+        step.say("가상환경이 없습니다. 01_install.bat 을 그대로 실행해 주세요(uv 가 .venv 를 만듭니다).")
+        step.finish("fail")
+        return 1
+
+    # ------------------------------------------------------------------
+    # 1) 도구 확인
+    # ------------------------------------------------------------------
+    step.say("\n[1] 도구 확인")
+    for tool, argv in (("uv", ["uv", "--version"]), ("git", ["git", "--version"])):
+        code = step.run(argv, label=f"{tool} 버전")
+        if code != 0:
+            step.say(f"  ✗ {tool} 를 찾지 못했습니다. 설치 후 새 터미널을 열고 다시 실행하세요.")
+            step.finish("fail")
+            return 1
+
+    # ------------------------------------------------------------------
+    # 2) PyTorch CUDA 휠 (가장 오래 걸리는 단계: 약 2.5GB 내려받기)
+    # ------------------------------------------------------------------
+    step.say("\n[2] PyTorch CUDA 휠 설치 (몇 분 걸립니다)")
+    code = step.run(
+        ["uv", "pip", "install", "--python", str(VENV_PY),
+         "torch==2.10.0", "torchvision==0.25.0",
+         "--index-url", f"https://download.pytorch.org/whl/{CUDA_TAG}"],
+        label="torch 2.10.0 (CUDA 12.8)", timeout=3600,
+    )
+    if code != 0:
+        step.say("  ✗ PyTorch 설치에 실패했습니다.")
+        step.say("    - 네트워크/방화벽에서 download.pytorch.org 가 막혔는지 확인하세요.")
+        step.say("    - C: 드라이브가 가득 차면 uv 캐시가 실패합니다(uv cache dir 로 위치 확인).")
+        step.finish("fail")
+        return 1
+
+    # ------------------------------------------------------------------
+    # 3) 나머지 의존성 (transformers, pillow-heif 등)
+    # ------------------------------------------------------------------
+    step.say("\n[3] 나머지 의존성 설치")
+    requirements = write_filtered_requirements()
+    step.say(f"  torch 제외 목록 생성: {requirements.relative_to(ROOT)}")
+    code = step.run(
+        ["uv", "pip", "install", "--python", str(VENV_PY), "-r", str(requirements)],
+        label="inference/requirements.txt (torch 제외)", timeout=3600,
+    )
+    if code != 0:
+        step.say("  ✗ 의존성 설치 실패. 위 로그의 마지막 오류를 확인하세요.")
+        step.finish("fail")
+        return 1
+
+    # ------------------------------------------------------------------
+    # 4) 공식 저장소
+    # ------------------------------------------------------------------
+    step.say("\n[4] 공식 저장소(Tencent/WePocketModel)")
+    if (VENDOR_INFERENCE / "infer.py").is_file():
+        step.say("  이미 있습니다. 최신으로 당겨 봅니다(실패해도 진행).")
+        code = step.run(["git", "-C", str(VENDOR_DIR), "pull", "--ff-only"],
+                        label="git pull --ff-only", timeout=300)
+        if code != 0:
+            step.say("  · pull 실패는 치명적이지 않습니다. 지금 있는 사본으로 계속합니다.")
+    else:
+        VENDOR_DIR.parent.mkdir(parents=True, exist_ok=True)
+        code = step.run(["git", "clone", "--depth", "1", REPO_URL, str(VENDOR_DIR)],
+                        label="git clone --depth 1", timeout=900)
+        if code != 0:
+            step.say("  ✗ 클론 실패. 네트워크 또는 git 설치를 확인하세요.")
+            step.finish("fail")
+            return 1
+
+    # ------------------------------------------------------------------
+    # 5) 검증
+    # ------------------------------------------------------------------
+    step.say("\n[5] 검증")
+    probe = (
+        "import torch, transformers, PIL, numpy, safetensors; "
+        "import pillow_heif; "
+        "print('torch', torch.__version__); "
+        "print('torch.version.cuda', torch.version.cuda); "
+        "print('cuda_available', torch.cuda.is_available()); "
+        "print('gpu', torch.cuda.get_device_name(0) if torch.cuda.is_available() else '-'); "
+        "print('transformers', transformers.__version__)"
+    )
+    code = step.run([str(VENV_PY), "-c", probe], label="핵심 패키지 import · CUDA 확인", timeout=600)
+    cuda_ok = code == 0
+
+    step.say("\n  공식 CLI 드라이런(--help: 모델을 올리지 않고 인자만 확인)")
+    help_code = step.run(
+        [str(VENV_PY), str(ROOT / "scripts" / "wepm_runner.py"), "--help"],
+        label="infer.py --help", timeout=300,
+    )
+    if help_code != 0:
+        step.say("  ✗ 공식 CLI 를 불러오지 못했습니다. 위 오류를 확인하세요.")
+        step.finish("fail")
+        return 1
+
+    step.add_case(name="install", status="ok" if cuda_ok else "warn",
+                  cuda_available=True if cuda_ok else None)
+    if not cuda_ok:
+        step.note("CUDA 사용 불가 - 드라이버/휠 조합 확인 필요")
+        step.say("\n  ⚠ torch 는 설치됐지만 CUDA 를 쓰지 못합니다.")
+        step.say("    - 00_check_env.bat 으로 드라이버 버전을 확인하세요(cu128 은 525 이상 필요).")
+        step.say("    - 드라이버를 올린 뒤 01_install.bat 을 다시 실행하세요.")
+
+    step.say("\n다음 단계: 02_download_model.bat  (체크포인트 약 "
+             f"{common_size()} 내려받기, 이어받기 지원)")
+    step.finish("ok" if cuda_ok else "warn")
+    return 0
+
+
+def common_size() -> str:
+    from wepm_common import KNOWN_DOWNLOAD_GB, MODEL_ID
+    return f"{KNOWN_DOWNLOAD_GB.get(MODEL_ID, 9.2):.1f}GB"
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

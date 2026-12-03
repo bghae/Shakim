@@ -1,0 +1,2 @@
+# Windows 배치 파일은 저장소에서도 CRLF 로 유지합니다(코드페이지·줄바꿈 문제 예방).
+*.bat text eol=crlf

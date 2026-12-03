@@ -1,0 +1,12 @@
+{
+  "content": [
+    {
+      "type": "image",
+      "path": "../../vendor/WePocketModel/examples/gpu/demo_data/images/img3.heic"
+    },
+    {
+      "type": "text",
+      "text": "이 사진에 무엇이 보이는지 한국어로 두 문장으로 설명해 주세요."
+    }
+  ]
+}

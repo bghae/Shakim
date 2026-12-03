@@ -1,0 +1,24 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "첫 번째 사진의 날씨와 분위기를 먼저 살펴보세요:"
+    },
+    {
+      "type": "image",
+      "path": "../../vendor/WePocketModel/examples/gpu/demo_data/images/img2.heic"
+    },
+    {
+      "type": "text",
+      "text": "이제 두 번째 사진과 비교해 보세요:"
+    },
+    {
+      "type": "image",
+      "path": "../../vendor/WePocketModel/examples/gpu/demo_data/images/img3.heic"
+    },
+    {
+      "type": "text",
+      "text": "두 장면의 가장 큰 차이를 한국어로 요약해 주세요."
+    }
+  ]
+}

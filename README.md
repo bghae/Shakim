@@ -7,6 +7,7 @@
 |---|---|---|
 | [`nim-model-compare/`](nim-model-compare/) | NVIDIA NIM에 올라온 여러 모델에 같은 질문을 보내 응답·속도·토큰·품질 점수를 비교하는 대화형 CLI (Python) | `cd nim-model-compare` → `run.bat` (Windows) 또는 `python main.py` |
 | [`dsh-experiments/`](dsh-experiments/) | deepseek-harness(dsh)의 플러그인 조합·컨텍스트 제어를 실험하는 `--patch` 오버레이와 해설 (YAML/Markdown) | `cd dsh-experiments` → `README.md` → `dsh --profile web --patch overlays/03-spill-4000.patch.yml` |
+| [`wepocketmodel/`](wepocketmodel/) | Tencent WePocketModel 1.0(WePM) 4B를 로컬에 설치하고 생성·임베딩·판단 세 능력을 단계별로 확인하는 테스트 프로젝트 (Python + Windows .bat) | `cd wepocketmodel` → `00_check_env.bat` → `01_install.bat` → … → `07_report.bat` |
 
 앞으로 실습이 늘면 이 표에 한 줄씩 추가합니다.
 
