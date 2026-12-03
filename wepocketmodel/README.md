@@ -2,7 +2,7 @@
 
 Tencent 의 **WePocketModel 1.0**(WePM)을 내 PC(RTX 3060 Ti 12GB)에 내려받아 설치하고,
 이 모델의 **세 가지 능력**을 각각 확인해 보는 프로젝트입니다.
-설치는 한 번, 확인은 **단계별로 따로** 실행합니다(00 → 07).
+설치는 한 번, 확인은 **단계별로 따로** 실행합니다(00 → 09, 마지막에 `99_report.bat`).
 
 - 공식 저장소: <https://github.com/Tencent/WePocketModel> (Apache 2.0)
 - 모델: `tencent/WePocketModel1.0-4B` (기본) — 필요하면 설정 한 줄로 `-2B` 로 전환
@@ -63,17 +63,22 @@ wepocketmodel/
 ├── 04_generate.bat         생성 4케이스(텍스트/이미지/섞임)
 ├── 05_embed.bat            임베딩 유사도 + 차원 축약 비교
 ├── 06_decision.bat         판단 3타입(choice/score/noul)
-├── 07_report.bat           전체 결과를 CSV·MD 한 장으로
+├── 08_lora_train.bat       LoRA 어댑터 학습(파이프라인 검증)
+├── 09_lora_generate.bat    같은 입력을 어댑터 없이/있게 비교
+├── 99_report.bat           전체 결과를 CSV·MD 한 장으로 (항상 마지막)
 ├── _common.bat, _findpy.bat  (내부용 공통 준비)
 ├── inputs/                 실행할 요청 원본(JSON) — 여기를 고쳐서 실험
 │   ├── generate/           01 텍스트(한) · 02 텍스트(영) · 03 이미지+VQA · 04 이미지2장+텍스트
-│   └── decision/           choice · score · noul
+│   ├── decision/           choice · score · noul
+│   └── lora/               LoRA 학습용 샘플(train.jsonl)과 비교용 질문(generate/)
 ├── scripts/                단계별 파이썬(자세한 한국어 주석)
 │   ├── wepm_common.py      설정·경로·로그·자원 측정(공통)
 │   ├── wepm_host.py        Windows 호환 패치 + 모델 로더 + 오류 안내
 │   ├── wepm_runner.py      공식 infer.py 를 그대로 실행하는 껍데기
-│   └── 00..07_*.py         단계별 본체
-├── results/                (생성됨) steps/ 요약, raw/ 공식 CLI 원본, summary.csv·md
+│   ├── wepm_lora.py        LoRA 어댑터 경로·형식 검사(08/09 공통)
+│   ├── wepm_lora_train.py  단일 GPU LoRA 학습(공식 모델·손실 코드 사용)
+│   └── 00..09, 99_*.py     단계별 본체
+├── results/                (생성됨) steps/ 요약, raw/ 공식 CLI 원본, lora/ 학습 결과, summary.csv·md
 ├── logs/                   (생성됨) 단계별 실행 로그
 ├── checkpoints/            (생성됨) 내려받은 모델 — 저장소에는 올리지 않음
 └── vendor/WePocketModel/   (생성됨) 공식 저장소 체크아웃 — 올리지 않음
@@ -93,16 +98,23 @@ wepocketmodel/
 | 단계 | 하는 일 | 확인하는 것 | 대략 소요 | 산출물 |
 |---|---|---|---|---|
 | `00_check_env.bat` | GPU·드라이버·VRAM·RAM·디스크, 체크포인트 유무, KV 한 줄 | 내 PC에서 4B가 되나 | 5초 | `results/steps/00-*.json` |
-| `01_install.bat` | `.venv` 생성, torch 2.10.0(CUDA 12.8), 의존성, 공식 저장소 클론 | CUDA 사용 가능, `infer.py --help` 통과 | 5~15분(내려받기) | `.venv/`, `vendor/` |
+| `01_install.bat` | `.venv` 생성, torch 2.10.0(CUDA 12.8), 의존성+peft, 공식 저장소 클론 | CUDA 사용 가능, `infer.py --help` 통과 | 5~15분(내려받기) | `.venv/`, `vendor/` |
 | `02_download_model.bat` | `hf download` 로 9.1GB, 이어받기, 샤드 크기 검증 | 파일이 반쪽이 아닌가 | 5~30분(회선) | `checkpoints/WePocketModel1.0-4B/` |
 | `03_smoke.bat` | 모델을 **한 번** 올리고 짧은 생성 1건 | 로드 시간, peak VRAM/RAM, KV 여유 | 1~2분 | `results/raw/03-*.json` |
 | `04_generate.bat` | 공식 CLI 생성 4케이스 | 한국어 답, 이미지 이해, 순서 지키기 | 2~4분 | `results/raw/04-*` |
 | `05_embed.bat` | 임베딩 5입력 × 3차원, 코사인 표 | 같은 뜻/다른 뜻 구분, 축약 내성 | 1~2분 | `results/raw/05-*.json` |
 | `06_decision.bat` | 공식 CLI 판단 3타입 | 선택 확률 분포, 순위, 예/아니오 | 1~2분 | `results/raw/06-*` |
-| `07_report.bat` | 결과 모으기 | 어디까지 됐고 얼마나 걸렸나 | 1초 | `results/summary.csv`, `summary.md` |
+| `08_lora_train.bat` | LoRA 학습(파이프라인 검증) | 어댑터가 실제로 만들어지는가, peak VRAM·loss | 2~4분 | `results/lora/run-*/adapter/` |
+| `09_lora_generate.bat` | 같은 입력을 어댑터 없이/있게 두 번 | 공식 CLI 가 `--lora` 를 받는가, 출력이 달라지는가 | 1~3분 | `results/raw/09-*` |
+| `99_report.bat` | 결과 모으기 | 어디까지 됐고 얼마나 걸렸나 | 1초 | `results/summary.csv`, `summary.md` |
 
 `03` 까지 통과하면 **설치 성공**입니다. 04~06 은 같은 모델을 쓰므로, 하나가 되면
-나머지도 같은 이유로 됩니다.
+나머지도 같은 이유로 됩니다. 08·09 는 LoRA 파이프라인 검증이며 실패해도 04~06 의
+결과에는 영향이 없습니다(7장 참고).
+
+> 번호 `07` 은 비어 있습니다. 예전 보고 단계가 `07_report.bat` 이었는데, LoRA 단계가
+> 08·09 로 들어오면서 **보고는 항상 마지막**이어야 해서 `99_report.bat` 으로 옮겼습니다.
+> (예전에 07 을 기억하고 있다면 99 를 실행하시면 됩니다.)
 
 ### 자주 쓰는 옵션
 
@@ -116,6 +128,9 @@ wepocketmodel/
 04_generate.bat --only interleaved         rem 한 케이스만
 05_embed.bat --dims 2048,512,128
 06_decision.bat --only noul
+08_lora_train.bat --max-length 192         rem VRAM 이 빠듯할 때
+08_lora_train.bat --lora-rank 16           rem 공식 기본 rank
+09_lora_generate.bat --all                 rem 비교 케이스 전부
 ```
 
 ---
@@ -123,7 +138,7 @@ wepocketmodel/
 ## 4. `config.bat` 에서 고치는 곳
 
 `.bat` 파일에는 한글이 들어가면 코드페이지 문제로 깨질 수 있어 **영문 주석**만 넣었습니다.
-값은 아래 다섯 줄뿐입니다.
+값은 아래 여덟 줄입니다(모델·Python·CUDA·VRAM·체크포인트 위치 + LoRA 세 가지).
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
@@ -132,6 +147,9 @@ wepocketmodel/
 | `WEPM_CUDA_TAG` | `cu128` | PyTorch CUDA 휠(12.8). 드라이버가 낮으면 `cu126` 등으로 |
 | `WEPM_MIN_FREE_GIB` | (비움) | 로딩 전 기다릴 여유 VRAM. 비우면 공식값(가중치+2GiB) |
 | `WEPM_CHECKPOINT_DIR` | (비움) | 모델을 다른 드라이브에 두고 싶을 때 |
+| `WEPM_LORA_ADAPTER` | (비움) | 09가 쓸 어댑터. 비우면 `results/lora` 의 가장 최근 것 |
+| `WEPM_LORA_MAX_STEPS` | `8` | 08의 스텝 상한(샘플 6개라 실제 6스텝) |
+| `WEPM_LORA_SEQ_LEN` | `256` | 08의 문맥 상한(토큰). OOM 이면 192 |
 
 프로젝트 위치는 **이 폴더를 어디에 두든 그 위치를 기준**으로 잡습니다(`%~dp0`).
 `C:\Users\...` 같은 경로를 코드에 박아 두지 않았습니다.
@@ -190,12 +208,13 @@ python inference\infer.py --model <체크포인트 폴더> --task decision ^
 | `--max-new-tokens` | 출력 길이 1~512 | 64 (기본) |
 | `--embedding-dim` | 체크포인트가 지원하는 차원 | 05 는 런타임 직접 호출로 여러 차원 동시 |
 | `--min-free-gib` | 로딩 전 여유 VRAM(GiB) | 필요할 때만 |
+| `--lora` | 과제별 LoRA 어댑터 폴더 | 09 (어댑터 적용 실행) |
 | `--output` | 결과 JSON 경로(필수, **없는 파일**이어야 함) | 단계마다 새 이름 |
 
 **문맥 길이는 인자로 주지 않습니다.** GPU(Transformers) 경로에는 문맥 길이 플래그가
 아예 없고, 문맥은 입력(프롬프트+이미지)으로만 결정됩니다. `--context-size` 는 GGUF
 CPU 경로 전용이라 이 프로젝트에서는 쓰지 않습니다. 그래서 모든 단계가 기본 인자로
-짧은 문맥에서 돕니다. (`--timeout` 은 1~1800초, 기본 1200초 — Windows 에서는 아래 8번
+짧은 문맥에서 돕니다. (`--timeout` 은 1~1800초, 기본 1200초 — Windows 에서는 아래 9번
 이유로 우리 워치독이 대신합니다.)
 
 결과 JSON 구조(공식 런타임 반환값):
@@ -209,7 +228,115 @@ decision  : {answers: {q: {probabilities: {후보: 확률}}} | {q: {noul: P(참)
 
 ---
 
-## 7. Windows 에서 공식 CLI 를 그대로 돌리기 (중요)
+## 7. LoRA 단계(08 · 09) — 무엇을 검증하고, 무엇이 다른가
+
+WePM 은 백본 하나에 세 능력을 얹은 구조라, 한 능력만 손보려고 전체를 다시 학습하면
+다른 능력이 망가지고 12GB 카드에는 애초에 올릴 수도 없습니다.
+**LoRA** 는 원본 가중치를 얼려 두고 작은 행렬만 학습해 이 문제를 피합니다.
+
+이 프로젝트의 08·09단계는 **성능을 올리려는 것이 아니라**
+"학습 → 어댑터 저장 → 어댑터 적용"이 이 PC 에서 끝까지 이어지는지를 확인하는
+베이스 테스트입니다. 그래서 샘플 6개 · 소수 스텝 · 짧은 문맥으로 돕니다.
+
+### 7.1 왜 공식 학습 스크립트를 그대로 쓰지 않는가 (Windows 제약)
+
+공식 `finetune/` 은 리눅스 전제입니다. 소스와 PyPI 메타데이터로 확인한 사실:
+
+| 공식이 요구하는 것 | Windows | 근거 |
+|---|---|---|
+| `torchrun` + `dist.init_process_group("nccl")` (`finetune/train/__main__.py`) | 불가 | Windows 용 PyTorch 휠에는 NCCL 백엔드가 없습니다(gloo/mpi 만). gloo 는 CUDA 텐서 집합통신을 하지 못합니다. |
+| verl 0.7.1 FSDP2 (`finetune/train/engine.py`) | 불가 | verl 0.7.1 은 `ray[default]>=2.41` 을 요구하는데, ray 는 **2.9.3 이 마지막 Windows 휠**입니다. `pip install verl` 자체가 Windows 에서 해결되지 않습니다. |
+| `finetune/train/scripts/*.sh` | 불가 | bash 스크립트입니다. |
+
+> ⚠ **`finetune/requirements.txt` 를 `.venv` 에 설치하지 마세요.** 그 파일은 verl 을 위해
+> `numpy==1.26.4` 를 고정합니다. 지금 추론 환경은 numpy 2.2.6 이라, 설치하면 03~06 단계가
+> 깨질 수 있습니다. LoRA 단계에 필요한 것은 `peft` 하나이고, 01단계가 그것만 따로 깝니다.
+
+### 7.2 그래서 무엇을 그대로 쓰고, 무엇만 바꿨나
+
+공식 코드 중 **학습에 본질적인 부분은 한 줄도 고치지 않고** 그대로 가져다 씁니다.
+
+| 그대로 쓰는 것 | 파일 |
+|---|---|
+| 모델 래퍼·손실(생성/임베딩/판단) | `finetune/train/model.py` (`WePMTrainModel`) |
+| JSONL 데이터 로딩·검증 | `finetune/train/dataset.py` |
+| LoRA 부착·어댑터 저장 형식 | `finetune/train/adapters.py` |
+| 학습 CLI 인자 해석 | `finetune/train/__main__.py` (`parse_args`) |
+
+바꾼 것은 **학습 루프 하나**입니다. verl FSDP2 가 하던 일(옵티마이저·LR 스케줄·
+그래디언트 클리핑·gradient checkpointing)을 `scripts/wepm_lora_train.py` 가
+단일 GPU 순수 torch 로 대신합니다. 그래서 `08_lora_train.bat` 에 넘기는 인자는
+**공식 학습 CLI 와 같은 이름·같은 검증**을 통과합니다
+(`--lora-rank`, `--max-steps`, `--max-length`, `--lr`, `--batch-size` …).
+
+결과 어댑터는 공식 형식 그대로입니다.
+
+```
+results/lora/run-<시각>/adapter/
+├── adapter_config.json        LoRA 설정(rank, target_modules)
+├── adapter_model.safetensors  LoRA 가중치만 (원본 가중치는 저장하지 않음)
+└── wepm_adapter.json          {"schema":"wepm-task-lora-v1","task":"generation",...}
+```
+
+그래서 09단계는 **공식 `inference/infer.py --lora`** 로 그대로 적용해 봅니다.
+
+### 7.3 실제 파인튜닝과 무엇이 다른가
+
+| 항목 | 이 프로젝트(08) | 실제 파인튜닝 |
+|---|---|---|
+| 데이터 | 공개 예시 6건(한국어 4 + 이미지 2) | 수천~수만 건 |
+| 스텝 | 6스텝(샘플 1회전) | 수천 스텝, 여러 epoch |
+| 목적 | 파이프라인 검증 | 성능 향상 |
+| 기대 결과 | "어댑터가 만들어지고 적용된다" | R@1 상승 등 |
+
+공식 README 의 검증 예시(RSITMD 20장, 임베딩 LoRA)는 R@1 이 28.94% → 42.55% 로
+올랐다고 보고하지만, 그건 4GPU·20장·contrastive 학습의 결과입니다.
+**이 프로젝트의 6스텝으로는 출력이 거의 바뀌지 않는 것이 정상입니다.**
+09단계가 "같은 응답"이라고 해서 실패가 아닙니다.
+
+### 7.4 예상 시간·VRAM (4B, 12GB 카드)
+
+| 구간 | 예상 | 비고 |
+|---|---|---|
+| 체크포인트 CPU 로딩 → GPU | 30~90초 | 추론과 같은 경로 |
+| 학습 1스텝(문맥 256) | 3~10초 | gradient checkpointing 켜짐 |
+| 08 전체(6스텝) | 약 2~4분 | 첫 실행은 페이지 파일 때문에 더 걸릴 수 있음 |
+| 09 전체(2회 로딩+생성) | 약 1~3분 | 케이스마다 모델을 두 번 올립니다 |
+| peak VRAM | 약 9.5~10.5GiB | 가중치 8.50 + LoRA·옵티마이저 0.3 + 활성값 |
+
+LoRA(rank 8) 파라미터는 약 2천만 개(≈46MiB)이고 옵티마이저 상태까지 0.3GiB 안팎입니다.
+남는 VRAM 이 1~2GiB 라 **아슬아슬하지만 들어갈 것으로 계산**됩니다. 실제 수치는
+08단계가 `results/steps/` 에 기록하니 첫 실행 뒤 표에서 확인하세요.
+
+### 7.5 설정 (`config.bat`)
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `WEPM_LORA_ADAPTER` | (비움) | 09가 쓸 어댑터 폴더. 비우면 `results/lora` 의 가장 최근 것 |
+| `WEPM_LORA_MAX_STEPS` | `8` | 08의 옵티마이저 스텝 상한(샘플 6개라 실제 6스텝) |
+| `WEPM_LORA_SEQ_LEN` | `256` | 08의 문맥 상한(토큰). OOM 이면 192 |
+
+나머지(LoRA rank 8, target modules = 언어 레이어 전체, lr 1e-4)는 스크립트 기본값이며,
+공식 설정 파일(`finetune/train/configs/generate.json`)과 같은 target/lr 입니다.
+rank 를 공식 기본값 16 으로 쓰려면 `.bat` 뒤에 `--lora-rank 16` 을 붙입니다.
+
+### 7.6 실패했을 때
+
+| 증상(로그에 이렇게 나옴) | 뜻 | 조치 |
+|---|---|---|
+| `여유 VRAM 이 부족합니다` (종료 코드 2) | 학습 전 점검에서 걸림 | GPU 쓰는 프로그램 종료 → `--max-length 192` → 2B |
+| `CUDA out of memory` (코드 2 또는 3) | 로딩·학습 중 부족 | `08_lora_train.bat --max-length 192`, 그래도 안 되면 2B |
+| `학습 데이터에 문제가 있습니다` | JSONL 형식·이미지 경로 | `inputs/lora/train.jsonl` 확인 (`01_install.bat` 으로 vendor 이미지 재확인) |
+| `peft 설치에 실패` | 네트워크/휠 문제 | 다시 실행 또는 `01_install.bat` |
+| 09가 `쓸 수 있는 생성(generation) 어댑터가 없습니다` | 08 미실행 | `08_lora_train.bat` 먼저 |
+| loss 가 `nan` / `수치적으로 무너졌습니다` | 수치 불안정 | `--lr 5e-5`, 또는 2B |
+
+2B 로 내리는 법은 5장과 같습니다: `config.bat` 의 `WEPM_MODEL` 한 줄 →
+`02_download_model.bat` → `03` 부터 다시.
+
+---
+
+## 8. Windows 에서 공식 CLI 를 그대로 돌리기 (중요)
 
 공식 `inference/infer.py` 는 로딩 전후로 이렇게 합니다.
 
@@ -230,22 +357,31 @@ signal.alarm(args.timeout)
 또 하나: 공식 런타임은 결과를 임시 파일 → **하드링크**로 옮깁니다. NTFS 에서는 문제없지만
 exFAT·FAT32 드라이브에서는 결과 저장이 실패합니다. 프로젝트는 NTFS 드라이브에 두세요.
 
+### LoRA 학습도 Windows 에서는 다른 경로로 돕니다
+
+같은 이유의 연장입니다. 공식 학습 런치 스크립트는 `torchrun` + `nccl` + verl 을 전제해서
+Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 공식 **모델·손실·데이터·
+어댑터 코드**만 그대로 쓰고, 학습 루프는 `scripts/wepm_lora_train.py` 가
+단일 GPU 순수 torch 로 돌립니다. 공식 저장소는 이 경우에도 **한 줄도 고치지 않습니다.**
+
 ---
 
-## 8. 결과·로그 읽기
+## 9. 결과·로그 읽기
 
 - `results/summary.md` — 한 장 요약(단계별 성공/실패, 소요, peak VRAM, 케이스 상세)
 - `results/summary.csv` — 엑셀로 열리는 표(UTF-8 BOM 이라 한글 안 깨짐)
-- `results/steps/<단계>-<시각>.json` — 그 단계의 요약(07이 모으는 원본)
+- `results/steps/<단계>-<시각>.json` — 그 단계의 요약(99가 모으는 원본)
 - `results/raw/*.json` — 공식 CLI 가 직접 쓴 원본(임베딩 벡터 포함)
+- `results/lora/run-<시각>/` — LoRA 학습 한 번의 기록(`run_config.json`, `metrics.jsonl`)과
+  어댑터(`adapter/`). 09는 여기서 가장 최근 것을 자동으로 집어 씁니다.
 - `logs/<단계>-<시각>.log` — 화면에 보인 그대로. **문제가 생기면 이 파일의 마지막 20줄**
 
-한 단계를 다시 돌리면 그 단계 파일만 새로 생기고, `07_report.bat` 을 다시 실행하면
+한 단계를 다시 돌리면 그 단계 파일만 새로 생기고, `99_report.bat` 을 다시 실행하면
 표가 최신 상태로 다시 만들어집니다(이전 기록은 남아 있고 최신이 이깁니다).
 
 ---
 
-## 9. inputs/ 를 고쳐서 실험하기
+## 10. inputs/ 를 고쳐서 실험하기
 
 `inputs/generate/*.json` 은 공식 `content` 배열 형식 그대로입니다. 이미지 경로는
 이 파일 기준 **상대경로**로 적어 두면, 실행할 때 절대경로로 바꿔 씁니다.
@@ -266,9 +402,20 @@ exFAT·FAT32 드라이브에서는 결과 저장이 실패합니다. 프로젝�
 파일을 추가하면 `04_generate.bat` 이 자동으로 케이스로 잡습니다(제목은
 `scripts/04_generate.py` 의 `CASE_TITLES` 에 추가하면 보기 좋습니다).
 
+### LoRA 데이터(`inputs/lora/`)
+
+- `train.jsonl` — 08단계가 쓰는 학습 샘플(공개 예시만, 개인정보 없음).
+  형식은 공식 `finetune/train/data/README.md` 의 Generate 규약과 같습니다:
+  `{"content": ... , "answer": "..."}`. 이미지 경로는 이 파일 기준 상대경로입니다.
+- `generate/*.json` — 09단계가 같은 입력을 어댑터 없이/있게 두 번 던져 보는 질문.
+  형식은 `inputs/generate/*.json` 과 같습니다.
+- 샘플을 직접 바꿔도 됩니다. 다만 **`--max-length`(기본 256)를 넘기면**
+  학습이 "input exceeds max-length" 로 멈춥니다. 그때는 답을 짧게 하거나
+  `08_lora_train.bat --max-length 384` 처럼 늘리세요(VRAM 과 바꾸는 거래입니다).
+
 ---
 
-## 10. 문제가 생겼을 때
+## 11. 문제가 생겼을 때
 
 | 단계 | 흔한 원인 | 확인 |
 |---|---|---|
@@ -281,14 +428,18 @@ exFAT·FAT32 드라이브에서는 결과 저장이 실패합니다. 프로젝�
 | 03 | VRAM 기준 미달 | `--min-free-gib 0.5`, 다른 GPU 프로그램 종료 |
 | 03 | 페이지 파일 압박 | RAM 16GB 한계. 큰 프로그램 종료, 페이지 파일 D: 로 |
 | 04~06 | 같은 VRAM 문제 | 03에서 통과했는데도 나면 KV·활성값 문제 → `--max-new-tokens` 줄이기 |
-| 07 | 기록 없음 | 00~06 중 하나라도 먼저 실행 |
+| 08 | 여유 VRAM 부족(코드 2) | 다른 GPU 프로그램 종료, `--max-length 192`, 그래도 안 되면 2B |
+| 08 | `비전 토큰`·이미지 경로 오류 | vendor 이미지가 없음 → `01_install.bat` 재실행 |
+| 08 | peft 설치 실패 | `08_lora_train.bat` 다시 실행(`01_install.bat` 도 같이 시도) |
+| 09 | 어댑터 없음 | `08_lora_train.bat` 먼저 — 또는 `WEPM_LORA_ADAPTER` 경로 확인 |
+| 99 | 기록 없음 | 00~09 중 하나라도 먼저 실행 |
 
 모든 단계는 실패하면 **그 자리에서 멈추고** 어느 단계가 왜 실패했는지 한국어로
 출력합니다. 종료 코드: `2`=모델 로드 실패, `3`=생성 실패, `1`=그 밖.
 
 ---
 
-## 11. 이 PC 에서 처음 돌릴 때 체크리스트
+## 12. 이 PC 에서 처음 돌릴 때 체크리스트
 
 이 프로젝트는 **리눅스·GPU 없는 환경에서 작성·검증**되었습니다. 실제 CUDA 실행은
 여기서 확인할 수 없었으므로, 처음 실행할 때 아래를 순서대로 보면서 넘어가세요.
@@ -300,14 +451,17 @@ exFAT·FAT32 드라이브에서는 결과 저장이 실패합니다. 프로젝�
 5. `04_generate.bat` — 4케이스 모두 `ok`, 한국어 답이 말이 되는가
 6. `05_embed.bat` — `t_a~t_b` 가 `t_a~t_c` 보다 확실히 큰가(0.6 이상 vs 0.3 이하)
 7. `06_decision.bat` — choice 가 `replace` 쪽으로, noul 이 0.5 이상으로 나오는가
-8. `07_report.bat` — 표가 만들어지고 실패 단계가 없는가
+8. `08_lora_train.bat` — `✓ 로딩 완료`, 스텝마다 `loss` 가 숫자로 나오고, 끝에 `peak VRAM` 과
+   어댑터 크기가 보이는가 (12GB 에서 여기가 가장 빠듯합니다)
+9. `09_lora_generate.bat` — 두 실행 모두 끝나고 "어댑터 없이 / 어댑터 적용"이 나란히 보이는가
+10. `99_report.bat` — 표가 만들어지고 실패 단계가 없으며, `## LoRA` 항목이 채워졌는가
 
 **여기서 처음 보는 오류가 나오면** `logs/` 의 해당 단계 로그 마지막 20줄이
 가장 정확한 단서입니다. 그 로그를 그대로 보내 주시면 원인을 좁힐 수 있습니다.
 
 ---
 
-## 12. 검증한 것 / 검증하지 못한 것
+## 13. 검증한 것 / 검증하지 못한 것
 
 확인함(작성 환경에서 실제로 실행):
 
@@ -320,13 +474,25 @@ exFAT·FAT32 드라이브에서는 결과 저장이 실패합니다. 프로젝�
 - 체크포인트 검증 로직: 정상/잘린 파일을 만들어 각각 통과/불일치 검출
 - `hf download` 의 `--local-dir`·이어받기·건너뛰기 동작(HF 에서 실제 파일로 확인)
 - 입력 템플릿 4+3개, 이미지 상대경로 해석, 케이스 라벨링
-- `07_report.py` 가 단계 기록을 모아 CSV/MD 를 만드는지(모의 기록으로 확인)
+- `99_report.py` 가 단계 기록을 모아 CSV/MD 를 만드는지(모의 기록으로 확인. 08/09 기록이
+  있을 때/없을 때 둘 다)
+- LoRA 학습 JSONL(`inputs/lora/train.jsonl`)을 **공식 로더**(`finetune/train/dataset.py`
+  `load_jsonl`)로 그대로 써 봤는지 — 6건 모두 통과, 이미지 경로 해석 포함
+- 공식 학습 진입점(`finetune/train/__main__.py`)의 `argparse` 정의를 AST 로 뽑아,
+  08단계가 넘기는 인자(`--task/--model/--data/--output/--max-steps/--max-length/
+  --lora-rank/--batch-size`)와 09단계가 넘기는 `infer.py` 인자(`--lora/--model/--task/
+  --content-json/--max-new-tokens/--output`)가 모두 실제로 정의된 이름인지 대조
+- 공식 학습 코드가 Windows 에서 설치·실행되는지 소스·PyPI 메타데이터로 판정
+  (nccl 부재, verl→ray Windows 휠 부재)
 
 확인하지 못함(이 환경에 CUDA GPU 가 없음):
 
-- 실제 모델 로딩 시간·peak VRAM·생성 품질 (03~06 실행 결과)
+- 실제 모델 로딩 시간·peak VRAM·생성 품질 (03~09 실행 결과)
 - torch cu128 휠이 이 PC 에서 설치·동작하는지
 - 12GB 카드에서 4B 가 실제로 통과하는지 (계산상으로는 통과, 여유 1GiB 안팎)
+- 12GB 카드에서 4B LoRA 학습이 실제로 들어가는지 (계산상 9.5~10.5GiB)
+- 어댑터를 실제로 학습·저장한 뒤 `infer.py --lora` 가 받아 주는지 (형식은 코드로
+  대조했지만 실행 확인은 못 함)
 
 ---
 
@@ -334,5 +500,6 @@ exFAT·FAT32 드라이브에서는 결과 저장이 실패합니다. 프로젝�
 
 - WePM 논문/기술보고서: <https://arxiv.org/abs/2611.27365>
 - 추론 안내: `vendor/WePocketModel/inference/README.md` (클론 후)
+- LoRA 학습 데이터·어댑터 규약: `vendor/WePocketModel/finetune/README.md`, `finetune/train/data/README.md` (클론 후)
 - 예제 데이터(HEIC 이미지 2장)는 공식 저장소의 `examples/gpu/demo_data/images/` 를 그대로 씁니다
 - 코드 라이선스: Apache 2.0 (Tencent). 가중치 라이선스는 HF 모델 카드를 따릅니다

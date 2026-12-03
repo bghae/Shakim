@@ -1,0 +1,6 @@
+{"content": "WePocketModel을 한 문장으로 설명해 주세요.", "answer": "하나의 4B 백본으로 생성·임베딩·판단을 함께 하는 비전-언어 모델입니다."}
+{"content": "LoRA 파인튜닝의 장점은 무엇인가요?", "answer": "원본 가중치는 그대로 두고 작은 행렬만 학습하므로 메모리와 시간을 아낍니다."}
+{"content": "이 학습 단계는 무엇을 확인하나요?", "answer": "학습과 어댑터 저장, 그리고 어댑터 적용이 끝까지 이어지는지 확인합니다."}
+{"content": "학습을 중간에 멈추려면 어떻게 하나요?", "answer": "콘솔 창에서 Ctrl+C 를 누르면 됩니다."}
+{"content": [{"type": "image", "path": "../../vendor/WePocketModel/finetune/train/data/images/boat_467.png"}, {"type": "text", "text": "이 사진에 무엇이 보이나요?"}], "answer": "물 위에 배 두 척이 떠 있습니다."}
+{"content": [{"type": "image", "path": "../../vendor/WePocketModel/finetune/train/data/images/baseballfield_657.png"}, {"type": "text", "text": "이 사진은 어떤 장소인가요?"}], "answer": "야구장입니다."}

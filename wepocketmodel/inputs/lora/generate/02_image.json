@@ -1,0 +1,6 @@
+{
+  "content": [
+    {"type": "image", "path": "../../../vendor/WePocketModel/finetune/train/data/images/boat_467.png"},
+    {"type": "text", "text": "이 사진에 무엇이 보이나요?"}
+  ]
+}

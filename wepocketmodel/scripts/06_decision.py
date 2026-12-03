@@ -163,7 +163,7 @@ def main() -> int:
         step.say("  choice 에서 특정 후보가 1.0 에 붙으면, 지시문이 그 후보를 너무 강하게")
         step.say("  가리키고 있는지 확인해 보세요(테스트 입력을 고치면 됩니다).")
     else:
-        step.say(f"  ✓ {len(files)}개 타입 모두 성공. 07_report.bat 으로 전체 요약을 만드세요.")
+        step.say(f"  ✓ {len(files)}개 타입 모두 성공. 99_report.bat 으로 전체 요약을 만드세요.")
     step.say("=" * 68)
     step.finish("ok" if not failures else "fail")
     return 0 if not failures else 1

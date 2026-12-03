@@ -15,8 +15,15 @@ PyPI 의 Windows 용 torch 휠은 **CPU 전용**입니다. 그래서
 1) uv / git 확인
 2) torch + torchvision (CUDA 12.8 휠) 설치
 3) requirements-notorch.txt 로 나머지 의존성 설치
-4) 공식 저장소 클론(이미 있으면 pull)
-5) 검증: torch CUDA 사용 가능 여부, 핵심 패키지 import, 공식 CLI --help 드라이런
+4) peft 설치 — LoRA 어댑터(08·09단계)의 재료
+5) 공식 저장소 클론(이미 있으면 pull)
+6) 검증: torch CUDA 사용 가능 여부, 핵심 패키지 import, 공식 CLI --help 드라이런
+
+peft 를 여기서 까는 이유: 공식 `inference/requirements.txt` 에는 peft 가 없습니다.
+그런데 `--lora` 로 어댑터를 씌우려면 peft 가 있어야 하고, 08단계도 peft 로 학습합니다.
+설치 단계를 두 번 거치지 않도록 여기서 함께 설치합니다(버전은 공식
+`finetune/requirements.txt` 와 같은 0.18.1). 설치에 실패해도 03~06 은 그대로
+동작해야 하므로 경고만 남기고 계속합니다. 08단계가 다시 한 번 시도합니다.
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ from wepm_common import (  # noqa: E402
 
 TORCH_PACKAGES = ("torch", "torchvision")
 REPO_URL = "https://github.com/Tencent/WePocketModel"
+PEFT_PIN = "0.18.1"          # 공식 finetune/requirements.txt 와 같은 버전
 
 
 def split_package(line: str) -> str:
@@ -124,9 +132,27 @@ def main() -> int:
         return 1
 
     # ------------------------------------------------------------------
+    # 3-b) peft (LoRA 어댑터 학습·적용의 재료)
+    # ------------------------------------------------------------------
+    step.say("\n[3-b] peft (LoRA 어댑터 — 08·09단계)")
+    code = step.run(
+        ["uv", "pip", "install", "--python", str(VENV_PY), f"peft=={PEFT_PIN}"],
+        label=f"peft {PEFT_PIN}", timeout=900,
+    )
+    peft_ok = code == 0 and step.run(
+        [str(VENV_PY), "-c", "import peft;print('peft', peft.__version__)"],
+        label="peft 확인", timeout=180,
+    ) == 0
+    if not peft_ok:
+        step.say("  ⚠ peft 를 설치하지 못했습니다.")
+        step.say("    - 03~06 단계(추론)는 peft 없이도 동작합니다.")
+        step.say("    - 08_lora_train.bat 이 실행될 때 다시 설치를 시도합니다.")
+        step.note("peft 설치 실패 — LoRA 단계(08/09)가 실행되지 않을 수 있음")
+
+    # ------------------------------------------------------------------
     # 4) 공식 저장소
     # ------------------------------------------------------------------
-    step.say("\n[4] 공식 저장소(Tencent/WePocketModel)")
+    step.say("\n[5] 공식 저장소(Tencent/WePocketModel)")
     if (VENDOR_INFERENCE / "infer.py").is_file():
         step.say("  이미 있습니다. 최신으로 당겨 봅니다(실패해도 진행).")
         code = step.run(["git", "-C", str(VENDOR_DIR), "pull", "--ff-only"],
@@ -145,7 +171,7 @@ def main() -> int:
     # ------------------------------------------------------------------
     # 5) 검증
     # ------------------------------------------------------------------
-    step.say("\n[5] 검증")
+    step.say("\n[6] 검증")
     probe = (
         "import torch, transformers, PIL, numpy, safetensors; "
         "import pillow_heif; "
@@ -169,7 +195,8 @@ def main() -> int:
         return 1
 
     step.add_case(name="install", status="ok" if cuda_ok else "warn",
-                  cuda_available=True if cuda_ok else None)
+                  cuda_available=True if cuda_ok else None,
+                  peft="ok" if peft_ok else "missing")
     if not cuda_ok:
         step.note("CUDA 사용 불가 - 드라이버/휠 조합 확인 필요")
         step.say("\n  ⚠ torch 는 설치됐지만 CUDA 를 쓰지 못합니다.")

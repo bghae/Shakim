@@ -16,7 +16,7 @@ set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" goto :fail
 
 echo.
-echo [OK] 06-decision finished. Next: 07_report.bat
+echo [OK] 06-decision finished. Next: 08_lora_train.bat
 goto :done
 
 :fail

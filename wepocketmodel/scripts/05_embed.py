@@ -190,7 +190,7 @@ def main() -> int:
     step.say("")
     step.kv("벡터 저장", f"results/raw/{out.name} ({human_bytes(size)})")
 
-    # 대표 수치 두 개를 결과 기록에 남깁니다(07_report 요약용).
+    # 대표 수치 두 개를 결과 기록에 남깁니다(99_report 요약용).
     def sim(l, r, d):
         return round(cosine(vectors[l][str(d)], vectors[r][str(d)]), 4)
 

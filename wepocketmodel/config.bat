@@ -27,3 +27,14 @@ set "WEPM_MIN_FREE_GIB="
 rem  Optional: keep checkpoints outside the project folder.
 rem  Default is empty = .\checkpoints\<model name>
 set "WEPM_CHECKPOINT_DIR="
+
+rem  ------------------------------------------------------------
+rem  LoRA (steps 08/09). Pipeline check, not quality training.
+rem  Adapter folder used by 09. Leave EMPTY to take the newest
+rem  run under results\lora automatically.
+set "WEPM_LORA_ADAPTER="
+
+rem  Optimizer steps and context cap for 08. Small on purpose.
+rem  Raise them later if you ever want a real training run.
+set "WEPM_LORA_MAX_STEPS=8"
+set "WEPM_LORA_SEQ_LEN=256"

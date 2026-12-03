@@ -1,7 +1,7 @@
 @echo off
-rem  07 - collect results\steps\*.json into results\summary.csv and summary.md.
+rem  99 - collect results\steps\*.json into results\summary.csv and summary.md.
 setlocal EnableExtensions
-call "%~dp0_common.bat" "07-report" "%~nx0" || exit /b 1
+call "%~dp0_common.bat" "99-report" "%~nx0" || exit /b 1
 cd /d "%WEPM_ROOT%"
 
 if not exist "%WEPM_VENV_PY%" (
@@ -9,18 +9,18 @@ if not exist "%WEPM_VENV_PY%" (
   goto :fail_no_rc
 )
 
-"%WEPM_VENV_PY%" "%WEPM_ROOT%\scripts\07_report.py" %*
+"%WEPM_VENV_PY%" "%WEPM_ROOT%\scripts\99_report.py" %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" goto :fail
 
 echo.
-echo [OK] 07-report finished. Open results\summary.md or results\summary.csv
+echo [OK] 99-report finished. Open results\summary.md or results\summary.csv
 goto :done
 
 :fail
 echo.
-echo [FAIL] 07-report exited with code %RC%.
-echo   - Run at least one of 00..06 first.
+echo [FAIL] 99-report exited with code %RC%.
+echo   - Run at least one earlier step first (00..09).
 goto :end_fail
 
 :fail_no_rc

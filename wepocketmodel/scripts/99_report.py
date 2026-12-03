@@ -1,8 +1,8 @@
-"""07단계: 결과 모으기 — 단계별 성공/실패, 소요 시간, peak VRAM 을 표로.
+"""99단계: 결과 모으기 — 단계별 성공/실패, 소요 시간, peak VRAM 을 표로.
 
 무엇을 읽나
 -----------
-results/steps/*.json  ← 00~06 단계가 각자 남긴 요약(Step.finish)
+results/steps/*.json  ← 00~09 단계가 각자 남긴 요약(Step.finish)
 results/raw/*.json    ← 공식 CLI 가 직접 쓴 원본 결과(필요하면 직접 열어 보세요)
 
 무엇을 쓰나
@@ -30,7 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wepm_common import RESULTS_DIR, STEPS_DIR, Step, human_secs  # noqa: E402
 
 STEP_ORDER = ["00-check-env", "01-install", "02-download", "03-smoke",
-              "04-generate", "05-embed", "06-decision"]
+              "04-generate", "05-embed", "06-decision",
+              "08-lora-train", "09-lora-generate"]
 
 # 케이스 상세에서 CSV '요약' 열로 옮길 키(있으면 우선 사용)
 DETAIL_KEYS = ("text", "tokens", "top", "p_top", "p_true", "same_text_cos",
@@ -67,19 +68,54 @@ def detail_of(case: dict) -> str:
     return " | ".join(bits)
 
 
+def _clip(text, limit: int = 120) -> str:
+    one_line = " ".join(str(text or "").split())
+    return (one_line[:limit] + ("…" if len(one_line) > limit else "")) or "(빈 응답)"
+
+
+def _lora_lines(train_rec: dict | None, gen_rec: dict | None) -> list[str]:
+    """08(학습)·09(적용) 기록을 사람이 읽는 줄 목록으로 바꿉니다. 없으면 빈 목록.
+
+    08/09 를 아직 실행하지 않은 사람에게 빈 표를 보여 주는 대신,
+    "무엇을 실행하면 채워지는지"를 한 줄로 안내하기 위해 따로 뺐습니다.
+    """
+    lines: list[str] = []
+    if train_rec:
+        lines.append(
+            f"학습: {train_rec.get('steps', '-')}스텝 · "
+            f"loss {train_rec.get('loss_first')} → {train_rec.get('loss_last')} · "
+            f"{human_secs(train_rec.get('seconds') or 0)} · "
+            f"어댑터 {train_rec.get('adapter', '-')} "
+            f"(rank {train_rec.get('lora_rank', '-')}, "
+            f"{train_rec.get('adapter_mib', '-')} MiB)"
+        )
+        peak = next((c.get("peak_vram_gib") for c in (train_rec.get("cases") or [])
+                     if c.get("peak_vram_gib")), None)
+        if peak:
+            lines.append(f"학습 peak VRAM: {peak} GiB")
+    comp = (gen_rec or {}).get("comparison") or {}
+    if comp:
+        lines.append(f"적용 비교({comp.get('case', '-')}) — 입력: {_clip(comp.get('input'))}")
+        lines.append(f"  · 어댑터 없이 : {_clip(comp.get('base'))}")
+        lines.append(f"  · 어댑터 적용 : {_clip(comp.get('adapter'))}")
+        lines.append("  · 같은 응답인가: " + ("예(차이 없음)" if comp.get("same")
+                                             else f"아니오(유사도 {comp.get('similarity')})"))
+    return lines
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="결과 요약 표 만들기")
     parser.add_argument("--keep", type=int, default=0,
                         help="N개 이전 단계 기록을 지웁니다(기본 0=그대로 둠)")
     args = parser.parse_args()
 
-    step = Step("07-report", "결과 요약 (CSV + Markdown)")
+    step = Step("99-report", "결과 요약 (CSV + Markdown)")
     step.banner("results/steps/*.json 을 모아 표를 만듭니다")
 
     latest = load_steps()
-    latest.pop("07-report", None)      # 자기 자신의 이전 기록은 표에서 제외
+    latest.pop("99-report", None)      # 자기 자신의 이전 기록은 표에서 제외
     if not latest:
-        step.say("아직 기록이 없습니다. 00~06 단계를 먼저 하나라도 실행하세요.")
+        step.say("아직 기록이 없습니다. 00~09 단계를 먼저 하나라도 실행하세요.")
         step.finish("fail")
         return 1
 
@@ -124,7 +160,20 @@ def main() -> int:
     step.say("  환경: " + " · ".join(env_bits))
 
     # ------------------------------------------------------------------
-    # 2) CSV (단계·케이스 단위)
+    # 2) LoRA 파이프라인 (08 학습 · 09 적용)
+    # ------------------------------------------------------------------
+    train_rec = latest.get("08-lora-train")
+    gen_rec = latest.get("09-lora-generate")
+    lora_lines = _lora_lines(train_rec, gen_rec)
+    step.say("")
+    step.say("[2] LoRA 파이프라인(LoRA 학습 → 어댑터 적용)")
+    if not lora_lines:
+        step.say("  기록 없음 — 08_lora_train.bat / 09_lora_generate.bat 을 실행하면 채워집니다.")
+    for line in lora_lines:
+        step.say("  " + line)
+
+    # ------------------------------------------------------------------
+    # 3) CSV (단계·케이스 단위)
     # ------------------------------------------------------------------
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     csv_path = RESULTS_DIR / "summary.csv"
@@ -141,7 +190,7 @@ def main() -> int:
                                  case.get("peak_vram_gib", ""), detail_of(case)])
 
     # ------------------------------------------------------------------
-    # 3) Markdown 요약
+    # 4) Markdown 요약
     # ------------------------------------------------------------------
     md = [f"# WePM 테스트 결과 요약", "",
           f"- 만든 시각: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
@@ -164,6 +213,12 @@ def main() -> int:
         for case in latest[sid].get("cases") or []:
             md.append(f"| {sid} | {case.get('case', '')} | {case.get('status', '')} | "
                       f"{case.get('seconds', '')} | {detail_of(case).replace('|', '/')} |")
+    md += ["", "## LoRA (파이프라인 검증)", ""]
+    if lora_lines:
+        md += ["- " + line.strip().lstrip("·").strip() for line in lora_lines]
+    else:
+        md.append("- 기록 없음 (08_lora_train.bat / 09_lora_generate.bat)")
+
     md += ["", "## 로그", ""]
     for sid in ordered:
         md.append(f"- `{sid}`: `{latest[sid].get('log', '')}`")
@@ -171,11 +226,11 @@ def main() -> int:
     md_path = RESULTS_DIR / "summary.md"
     md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
 
-    step.say("\n[2] 저장")
+    step.say("\n[3] 저장")
     step.kv("CSV", "results/summary.csv  (엑셀에서 바로 열림)")
     step.kv("요약", "results/summary.md")
 
-    step.say("\n[3] 정리")
+    step.say("\n[4] 정리")
     step.kv("단계", f"{ok}개 정상 / {fail}개 실패 (기록 {len(ordered)}개)")
     if fail:
         step.say("  실패한 단계의 로그를 열어 마지막 20줄을 보세요(README '문제가 생겼을 때').")

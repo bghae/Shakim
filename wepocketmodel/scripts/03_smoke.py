@@ -187,7 +187,7 @@ def main() -> int:
     if peak_ram_after:
         step.kv("peak RAM(전체)", f"{peak_ram_after / 1024:.2f} GiB")
 
-    # 결과 원본 저장(07_report 는 steps/ 만 읽지만, 원문 확인용으로 남깁니다)
+    # 결과 원본 저장(99_report 는 steps/ 만 읽지만, 원문 확인용으로 남깁니다)
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     raw_path = RAW_DIR / f"03-smoke-{step.stamp}.json"
     raw_path.write_text(

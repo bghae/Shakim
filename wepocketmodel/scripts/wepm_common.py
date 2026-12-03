@@ -4,10 +4,10 @@
 
 왜 이렇게 하나로 모으는가
 --------------------------
-00~08 단계는 서로 다른 일을 하지만, 셋은 반드시 같아야 합니다.
+00~09 단계는 서로 다른 일을 하지만, 셋은 반드시 같아야 합니다.
   1) 경로 해석        : 어디에 체크포인트가 있고, 어느 파이썬을 쓰는지
   2) 로그             : logs/<단계>-<시각>.log 에 화면과 같은 내용을 남기는 방식
-  3) 결과 기록        : results/steps/*.json 형식(07_report 가 이어받아 표로 만듦)
+  3) 결과 기록        : results/steps/*.json 형식(99_report 가 이어받아 표로 만듦)
 이 셋이 단계마다 조금씩 달라지면, 나중에 "어느 단계 로그를 봐야 하지"가 무너집니다.
 그래서 경로·로그·자원 측정은 여기서만 정의하고 각 단계는 가져다 씁니다.
 
@@ -75,7 +75,7 @@ INPUTS_DIR = ROOT / "inputs"
 LOGS_DIR = ROOT / "logs"
 BUILD_DIR = ROOT / "build"
 RESULTS_DIR = ROOT / "results"
-STEPS_DIR = RESULTS_DIR / "steps"     # 각 단계의 요약 JSON (07_report 의 입력)
+STEPS_DIR = RESULTS_DIR / "steps"     # 각 단계의 요약 JSON (99_report 의 입력)
 RAW_DIR = RESULTS_DIR / "raw"         # 공식 CLI 가 직접 쓴 결과 JSON
 
 VENDOR_INFERENCE = VENDOR_DIR / "inference"
@@ -292,7 +292,7 @@ class Step:
         self.notes.append(text)
 
     def finish(self, status: str = "ok", **extra) -> Path:
-        """results/steps/<단계>-<시각>.json 저장. 07_report 가 이 파일들을 모읍니다."""
+        """results/steps/<단계>-<시각>.json 저장. 99_report 가 이 파일들을 모읍니다."""
         self.status = status
         payload = {
             "pickle_step": self.step_id,
@@ -582,7 +582,7 @@ class ResourceSampler:
 
 
 def host_snapshot() -> dict:
-    """결과 JSON 에 함께 남길 실행 환경 요약(07_report 가 표로 씀)."""
+    """결과 JSON 에 함께 남길 실행 환경 요약(99_report 가 표로 씀)."""
     gpus = nvidia_smi()
     ram = system_ram()
     snapshot = {}

@@ -20,6 +20,8 @@ call "%~dp0config.bat"
 if not defined WEPM_MODEL set "WEPM_MODEL=tencent/WePocketModel1.0-4B"
 if not defined WEPM_PYTHON_VERSION set "WEPM_PYTHON_VERSION=3.12"
 if not defined WEPM_CUDA_TAG set "WEPM_CUDA_TAG=cu128"
+if not defined WEPM_LORA_MAX_STEPS set "WEPM_LORA_MAX_STEPS=8"
+if not defined WEPM_LORA_SEQ_LEN set "WEPM_LORA_SEQ_LEN=256"
 
 set "WEPM_VENV_PY=%WEPM_ROOT%\.venv\Scripts\python.exe"
 set "WEPM_VENDOR=%WEPM_ROOT%\vendor\WePocketModel"
