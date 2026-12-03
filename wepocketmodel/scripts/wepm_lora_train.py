@@ -214,15 +214,29 @@ def main() -> int:
         json.dumps(vars(args), indent=2, default=str) + "\n", encoding="utf-8")
 
     # --- 모델 --------------------------------------------------------------
+    from finetune import _runtime  # noqa: F401 - 공식 inference 폴더를 sys.path 에 넣습니다
     from finetune.train.adapters import export_adapter
     from finetune.train.model import WePMTrainModel
+    from runtime import UniModelTransformers
 
     say("")
-    say("[1/3] 모델 로딩 (CPU 에서 만든 뒤 GPU 로 옮깁니다. 1~3분 걸릴 수 있습니다)")
+    say("[1/3] 모델 로딩 (체크포인트를 GPU 로 바로 올립니다. 30~90초)")
     started = time.monotonic()
     try:
-        model = WePMTrainModel.from_directory(
-            str(model_dir),
+        # 공식 `WePMTrainModel.from_directory` 는 CPU 에 **fp32** 로 먼저 올린 뒤
+        # bf16 으로 바꾸고, verl 이 샤딩해 GPU 로 옮깁니다. 그러면 4B 기준
+        # RAM 을 20GiB 넘게 쓰게 되어 이 PC(RAM 16GB)에서는 페이지 파일을
+        # 수십 분 쓰게 됩니다. 우리는 샤딩하지 않으므로 03~06 단계와 똑같이
+        # `UniModelTransformers(device="cuda")` 로 GPU 에 바로 올립니다(bf16).
+        # 그 뒤 하는 일(mgvb·slot·head bf16 변환, LoRA 부착, gradient checkpointing)은
+        # from_directory 와 같은 순서입니다. slot/head/mgvb 는 런타임이 이미
+        # self.dtype(bf16)으로 만들어 두기 때문에 추가 변환이 필요 없습니다.
+        runtime = UniModelTransformers(
+            str(model_dir), device="cuda",
+            min_free_gib=(need / GIB) if need else None,
+        )
+        model = WePMTrainModel(
+            runtime,
             rank=args.lora_rank,
             alpha=args.lora_alpha,
             dropout=args.lora_dropout,
@@ -230,9 +244,11 @@ def main() -> int:
             max_length=args.max_length,
             temperature=args.temperature,
             embedding_dims=args.embedding_dims,
-            gradient_checkpointing=not args.no_gradient_checkpointing,
         )
-        model = model.to("cuda")
+        if not args.no_gradient_checkpointing:
+            runtime.model.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": False}
+            )
         model.train()
     except torch.cuda.OutOfMemoryError:
         fail(2,

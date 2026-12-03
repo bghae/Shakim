@@ -269,6 +269,12 @@ WePM 은 백본 하나에 세 능력을 얹은 구조라, 한 능력만 손보�
 **공식 학습 CLI 와 같은 이름·같은 검증**을 통과합니다
 (`--lora-rank`, `--max-steps`, `--max-length`, `--lr`, `--batch-size` …).
 
+로딩 경로도 한 군데 다릅니다. 공식 `WePMTrainModel.from_directory` 는 모델을
+**CPU 에 fp32 로 먼저** 올리고(4B 면 약 17GB) bf16 으로 바꿉니다 — verl 이 샤딩해
+GPU 로 옮기는 구조라서 그렇습니다. 이 PC 는 RAM 이 16GB 라 그대로는 페이지 파일을
+오래 쓰게 되므로, 03~06 단계와 똑같이 **GPU 에 bf16 으로 바로** 올립니다.
+그 뒤 LoRA 부착·gradient checkpointing 순서는 공식과 같습니다.
+
 결과 어댑터는 공식 형식 그대로입니다.
 
 ```
