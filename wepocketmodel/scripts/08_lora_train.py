@@ -132,7 +132,7 @@ def main() -> int:
     run_dir = wepm_lora.LORA_DIR / f"run-{step.stamp}"
     argv = [
         str(VENV_PY), str(ROOT / "scripts" / "wepm_lora_train.py"),
-        "--task", args.task,
+        "--task", args.task,          # 학습 CLI 는 CLI 명칭(generate|embed|decision)을 받습니다
         "--model", str(ckpt),
         "--data", str(data),
         "--output", str(run_dir),
@@ -185,7 +185,11 @@ def main() -> int:
             except ValueError:
                 continue
     try:
-        meta = wepm_lora.adapter_info(adapter, args.task)
+        # 학습은 CLI 명칭으로 돌았지만, wepm_adapter.json 에는 공식 export_adapter 가
+        # 정규화한 이름(generation|embedding|decision)이 적힙니다.
+        # args.task 를 그대로 넘기면 학습·저장이 끝난 뒤 마지막 검사에서만 어긋납니다.
+        expected_task = wepm_lora.metadata_task(args.task)
+        meta = wepm_lora.adapter_info(adapter, expected_task)
     except ValueError as exc:
         step.say(f"  ✗ 어댑터 검사 실패: {exc}")
         step.finish("fail")
