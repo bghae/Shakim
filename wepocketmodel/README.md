@@ -68,6 +68,8 @@ wepocketmodel/
 ├── 04_generate_oneload.bat       04 를 모델 1회 로딩으로(같은 케이스)
 ├── 06_decision_oneload.bat       06 을 모델 1회 로딩으로(같은 요청)
 ├── 09_lora_generate_oneload.bat  09 를 모델 1회 + 어댑터 1회로
+├── 10_api_server.bat       모델 1회 로딩 → OpenAI 형식 API 서버(계속 떠 있음)
+├── 11_api_client.bat       그 서버를 OpenAI SDK 로 검증(6가지)
 ├── 99_report.bat           전체 결과를 CSV·MD 한 장으로 (항상 마지막)
 ├── _common.bat, _findpy.bat  (내부용 공통 준비)
 ├── inputs/                 실행할 요청 원본(JSON) — 여기를 고쳐서 실험
@@ -79,6 +81,8 @@ wepocketmodel/
 │   ├── wepm_host.py        Windows 호환 패치 + 모델 로더 + 오류 안내
 │   ├── wepm_runner.py      공식 infer.py 를 그대로 실행하는 껍데기
 │   ├── wepm_oneload.py     모델을 한 번만 올려 여러 케이스를 돌리는 엔진(_oneload 용)
+│   ├── wepm_server.py      API 서버(FastAPI·uvicorn, 10단계)
+│   ├── wepm_client.py      API 검증 클라이언트(openai SDK, 11단계)
 │   ├── wepm_lora.py        LoRA 어댑터 경로·형식 검사(08/09 공통)
 │   ├── wepm_lora_train.py  단일 GPU LoRA 학습(공식 모델·손실 코드 사용)
 │   └── 00..09, 99_*.py     단계별 본체
@@ -110,11 +114,14 @@ wepocketmodel/
 | `06_decision.bat` | 공식 CLI 판단 3타입 | 선택 확률 분포, 순위, 예/아니오 | 1~2분 | `results/raw/06-*` |
 | `08_lora_train.bat` | LoRA 학습(파이프라인 검증) | 어댑터가 실제로 만들어지는가, peak VRAM·loss | 2~4분 | `results/lora/run-*/adapter/` |
 | `09_lora_generate.bat` | 같은 입력을 어댑터 없이/있게 두 번 | 공식 CLI 가 `--lora` 를 받는가, 출력이 달라지는가 | 1~3분 | `results/raw/09-*` |
+| `10_api_server.bat` | 모델을 한 번 올려 OpenAI 형식으로 서비스(계속 실행) | 다른 프로그램이 HTTP 로 부를 수 있는가 | 첫 요청 전 로딩 20~60초 | (서버 창) |
+| `11_api_client.bat` | 그 서버를 OpenAI SDK 로 6가지 검증 | 응답 스키마·상태 코드·오류 형식 | 1~3분 | (화면 출력) |
 | `99_report.bat` | 결과 모으기 | 어디까지 됐고 얼마나 걸렸나 | 1초 | `results/summary.csv`, `summary.md` |
 
 `03` 까지 통과하면 **설치 성공**입니다. 04~06 은 같은 모델을 쓰므로, 하나가 되면
 나머지도 같은 이유로 됩니다. 08·09 는 LoRA 파이프라인 검증이며 실패해도 04~06 의
-결과에는 영향이 없습니다(7장 참고).
+결과에는 영향이 없습니다(7장 참고). 10·11 은 **API 로 쓰고 싶을 때만** 하면 되고,
+03 이 끝났다면 언제든 할 수 있습니다(9장).
 
 > 번호 `07` 은 비어 있습니다. 예전 보고 단계가 `07_report.bat` 이었는데, LoRA 단계가
 > 08·09 로 들어오면서 **보고는 항상 마지막**이어야 해서 `99_report.bat` 으로 옮겼습니다.
@@ -135,6 +142,9 @@ wepocketmodel/
 08_lora_train.bat --max-length 192         rem VRAM 이 빠듯할 때
 08_lora_train.bat --lora-rank 16           rem 공식 기본 rank
 09_lora_generate.bat --all                 rem 비교 케이스 전부
+10_api_server.bat --port 8001 --api-key sk-test    rem API 서버(창을 닫지 마세요)
+11_api_client.bat --base-url http://127.0.0.1:8001/v1 --api-key sk-test
+11_api_client.bat --skip image,decide      rem 일부 검사만 건너뛰기
 ```
 
 ### 모델을 한 번만 올리고 연속 실행 (`_oneload.bat`)
@@ -408,7 +418,200 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
 
 ---
 
-## 9. 결과·로그 읽기
+## 9. API 서버(10) · 검증 클라이언트(11) — 다른 프로그램에서 모델 부르기
+
+`03`~`09` 는 "한 번 실행하면 끝"입니다. `10`·`11` 은 다릅니다. `10_api_server.bat` 은
+**모델을 GPU 에 한 번만 올려 두고 HTTP 로 서비스하는 서버**이고, `11_api_client.bat` 은
+그 서버를 **공식 OpenAI SDK** 로 불러 6가지를 확인하는 클라이언트입니다. 다른 프로그램
+(내 파이썬 코드, LangChain, 채팅 UI, curl)에서 `base_url` 만 바꿔 쓰기 위한 것입니다.
+
+```
+10_api_server.bat   (창을 닫지 않고 계속 실행)
+        ↑  HTTP (OpenAI 형식)
+11_api_client.bat · 내 코드 · curl · 채팅 UI
+```
+
+### 9.1 실행 (창 두 개)
+
+```bat
+rem  터미널 1 — 이 창이 곧 서버입니다. Ctrl+C 로 끕니다.
+10_api_server.bat
+
+rem  터미널 2 — 서버가 떠 있는 상태에서
+11_api_client.bat
+```
+
+- 기본 주소 `http://127.0.0.1:8000`, 대화형 문서 `http://127.0.0.1:8000/docs`
+- 끌 때는 **Ctrl+C**. (Windows 에서 `--preload` 로 띄웠을 때 Ctrl+Break 는 동작하지 않을 수
+  있습니다. 공식 런타임의 `SIGALRM` 패치가 Windows 의 `SIGBREAK` 자리를 함께 막기 때문입니다.)
+- **기본은 lazy load** 입니다. 서버는 GPU 가 없어도 뜨고 `/health`·`/v1/models` 는 바로
+  답합니다. 첫 생성/임베딩 요청이 오면 그때 모델을 올리고(20~60초), 그동안 들어온 요청은
+  기다립니다. `--preload` 를 주면 시작할 때 미리 올립니다.
+- `11_api_client.bat` 은 순서대로 확인하고, 하나라도 실패하면 종료 코드 1 입니다.
+
+### 9.2 옵션 (`wepm_server.py`)
+
+| 옵션 | 기본값 | 설명 |
+|---|---|---|
+| `--host` | `127.0.0.1` | 다른 PC 에서 접속하려면 `0.0.0.0` (방화벽 열어야 함) |
+| `--port` | `8000` | 클라이언트의 `--base-url` 과 맞춰야 합니다 |
+| `--model-dir` | `checkpoints/<모델 이름>` | `config.bat` 의 모델을 따라갑니다 |
+| `--lora` | (없음) | 어댑터 폴더. 시작 후 1회 부착(9.6) |
+| `--api-key` | (없음) | 주면 `Authorization: Bearer` 검사(9.7) |
+| `--max-new-tokens` | `64` | 요청에 `max_tokens` 가 없을 때 쓰는 값 |
+| `--device` | `cuda:0` | 모델을 올릴 장치 |
+| `--min-free-gib` | config 값 | 03·04 와 같은 의미(로딩 전 기다릴 여유 VRAM) |
+| `--preload` | 꺼짐 | 시작할 때 모델을 미리 올림 |
+| `--cors` | 꺼짐 | 브라우저(다른 출처)에서도 부를 수 있게 CORS 개방 — 9.7 참고 |
+| `--log-level` | `info` | uvicorn 로그 레벨 |
+
+### 9.3 엔드포인트
+
+| 메서드 · 경로 | OpenAI 표준 | 하는 일 |
+|---|---|---|
+| `GET /health` | ✗ (확장) | `{"status":"ok","model_loaded":bool,"loading":bool,"adapter":...}` |
+| `GET /v1/models` | ✓ | 모델 목록(`tencent/WePocketModel1.0-4B`, `wepm-4b`, 어댑터 시 `wepm-4b-lora`) |
+| `POST /v1/chat/completions` | ✓ | 생성. `content` 문자열/배열, 이미지는 `image_url` data URI |
+| `POST /v1/embeddings` | ✓ | 임베딩. 문자열 또는 문자열 배열, `dimensions`(MRL) |
+| `POST /v1/completions` | ✓ (레거시) | 생성(프롬프트 하나) |
+| `POST /v1/decide` | ✗ (확장) | 공식 decision(choice/score/noul)을 그대로 노출 |
+| `GET /` · `/docs` | ✗ | 안내 JSON · Swagger UI |
+
+모델 이름은 `tencent/WePocketModel1.0-4B` 와 짧은 별칭 `wepm-4b` 둘 다 받습니다. 어댑터를
+붙였으면 `wepm-4b-lora` 도 목록에 나옵니다.
+
+오류는 OpenAI 형식입니다: `{"error":{"message","type","code","param"}}`.
+
+| 상황 | HTTP | code |
+|---|---|---|
+| 모델 이름이 틀림 | 404 | `model_not_found` |
+| API 키 없음/틀림 | 401 | `invalid_api_key` |
+| 본문·인자 검증 실패 | 400 | `invalid_request_body`, `unsupported_*` 등 |
+| 모델 로딩 실패(VRAM/체크포인트 없음) | 503 | `model_load_failed` (메시지에 한국어 안내) |
+
+### 9.4 붙여 쓰는 예
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="not-needed")
+
+r = client.chat.completions.create(
+    model="wepm-4b",
+    messages=[{"role": "user", "content": "WePocketModel을 한 문장으로 설명해 주세요."}],
+    max_tokens=64,
+)
+print(r.choices[0].message.content)
+
+v = client.embeddings.create(model="wepm-4b", input=["고양이가 창가에 앉아 있다."], dimensions=512)
+print(len(v.data[0].embedding))       # 512
+```
+
+```bat
+rem  curl (PowerShell 은 curl.exe 로)
+curl http://127.0.0.1:8000/v1/models
+
+curl -X POST http://127.0.0.1:8000/v1/chat/completions ^
+  -H "Content-Type: application/json" ^
+  -d "{\"model\":\"wepm-4b\",\"messages\":[{\"role\":\"user\",\"content\":\"안녕하세요?\"}],\"max_tokens\":32}"
+
+rem  판단(확장) — inputs/decision/choice.json 을 그대로 넣습니다
+curl -X POST http://127.0.0.1:8000/v1/decide ^
+  -H "Content-Type: application/json" ^
+  -d "{\"model\":\"wepm-4b\",\"request\":{\"state\":\"...\",\"questions\":{\"q\":{\"type\":\"choice\",\"instructions\":\"...\",\"criteria\":{\"a\":\"...\",\"b\":\"...\"}}}}}"
+```
+
+### 9.5 OpenAI 표준이 아닌 것 · 제약 (정직하게)
+
+**받기만 하고 실제로 적용되지 않는 것**
+
+- `temperature`, `top_p`, `stop`, `n`(>1 은 400 으로 거절), `presence_penalty` 등
+  샘플링·제어 인자. 공식 `model.generate(content, max_new_tokens)` 가 샘플링 인자를 받지
+  않기 때문입니다(03~06 에서 쓰는 호출 규격 그대로). 응답 `x_wepm.sampling_applied=false`.
+- `max_tokens`(또는 `max_completion_tokens`)는 **실제로 적용됩니다**(생성 토큰 상한).
+
+**형식만 표준인 것**
+
+- `stream: true` — 증분 생성이 아닙니다. 생성이 끝난 뒤 최종 텍스트를 SSE **한 청크**로 보내고
+  `data: [DONE]` 으로 닫습니다. SDK 로는 정상 동작하지만(글자가 흘러나오지는 않음) 체감은
+  일반 응답과 같습니다.
+- `usage` 토큰 수 — 체크포인트의 토크나이저를 읽을 수 있을 때만 셉니다. 못 읽으면 **0** 이고
+  `x_wepm.usage_source="unavailable"` 입니다. 추정치를 지어내지 않습니다. 이미지의 시각
+  토큰과 채팅 템플릿 몫은 세지 않습니다.
+- `logprobs`, `tools`/함수 호출, `response_format`, `n>1`, `prompt` 배열(배치)은 지원하지
+  않습니다(400 또는 `null`).
+
+**변환 규칙(우리가 정한 것 — 모델이 기대하는 공식 형식이 아님)**
+
+- `messages` 가 **하나이고 역할이 user** 면 텍스트를 그대로 content 로 넘깁니다.
+- 그 밖에는 메시지마다 `[system] `/`[user] `/`[assistant] ` 를 붙여 **한 덩어리**로 이어
+  붙입니다. 한 메시지 안의 여러 텍스트 항목도 한 덩어리로 합쳐집니다(이미지 위치는 첫 텍스트
+  항목 자리에 둡니다). WePM 은 채팅 템플릿으로 학습된 모델이 아니므로, 역할을 구분해 주는
+  이 방식은 우리 규칙입니다. 대화 이력 전체를 넣을수록 프롬프트가 길어집니다.
+- `tool` 등 system/user/assistant 밖의 역할은 400 입니다(조용히 무시하지 않습니다).
+
+**이미지**
+
+- `image_url.url` 은 **`data:image/<형식>;base64,...` 만** 됩니다. `http(s)` URL 은 서버가
+  대신 내려받지 않습니다(무엇을 내려받을지 사용자가 정하지 않았으므로). 클라이언트가
+  base64 로 보내세요.
+- 받은 이미지는 임시 파일로 풀어 공식 형식(`{"type":"image","path":...}`)으로 넘기고,
+  **요청이 끝나면 지웁니다.** 1장 상한 50MB.
+- 지원 형식: png · jpeg · webp · heic · heif · bmp · gif · tiff.
+
+**임베딩**
+
+- `encoding_format` 은 `float`(기본)와 `base64` 둘 다 됩니다. base64 는 규격대로 float32
+  little-endian 입니다. (최신 openai SDK 가 기본으로 base64 를 보내기 때문에 구현했습니다.)
+- `dimensions` 는 체크포인트 `config.json` 의 `unimodel_embedding_mrl_dims` 안에서만 됩니다
+  (05_embed.py 와 같은 키). 목록에 없으면 400 이고 지원 차원을 알려 줍니다.
+- `input` 은 문자열 또는 문자열 배열입니다. 토큰 배열은 받지 않습니다.
+
+**`/v1/decide` (확장)**
+
+- OpenAI 표준이 아닙니다. 요청/응답은 공식 `--decision-json` 형식 그대로입니다.
+  `{"model":..., "request": {공식 decision JSON}, "images": [...]}` → `{"decision": ...}`
+- `images` 는 공식 decision 이 받는 형식 그대로 전달합니다(변환하지 않음).
+- `--lora` 를 줬어도 decide 는 **베이스 모델**입니다.
+
+### 9.6 동시성 · VRAM · 로딩
+
+- uvicorn 워커는 **1개**, 모델을 건드리는 구간은 `threading.Lock` 으로 **직렬화**합니다.
+  GPU 가 한 장이고 모델이 VRAM 을 거의 다 쓰므로 모델을 두 개 올릴 수 없기 때문입니다.
+  생성이 도는 동안에도 `/health` 는 즉시 답합니다(스레드풀 + 모델 잠금 분리).
+- 모델은 **한 번만** 올라갑니다. 로딩 중에 들어온 요청은 기다렸다가 같은 모델로 처리됩니다.
+- 로딩에 실패하면 503 과 한국어 안내를 돌려주고, **다음 요청에서 다시 시도**합니다
+  (VRAM 을 비우고 다시 부르면 됩니다).
+- 시간 제한은 서버에 걸지 않습니다(서버는 오래 떠 있어야 함). 긴 생성은 클라이언트 쪽
+  `--timeout`(기본 300초)으로 조절하세요.
+- `--lora` 를 주면 어댑터를 **한 번** 붙이고, 이후 **모든 생성 요청**에 적용합니다
+  (`wepm-4b` 로 불러도 적용됩니다 — 목록의 `wepm.effective_adapter` 에 표시).
+  `embed`·`decide` 는 베이스 모델입니다.
+
+### 9.7 `--api-key` 와 노출 범위
+
+- `--api-key sk-...` 를 주면 `/v1/*` 는 `Authorization: Bearer <키>` 가 맞아야 합니다.
+  `/health`·`/docs` 는 점검용으로 열어 둡니다.
+- 기본 바인딩은 **이 PC 안(`127.0.0.1`)** 입니다. `--host 0.0.0.0` 은 같은 공유기에 있는
+  다른 기기에서도 접근할 수 있게 되므로, 그때는 `--api-key` 를 함께 주세요.
+- `--cors` 는 브라우저에서 돌아가는 테스트 UI 로 부를 때만 켜세요. 켜면 **아무 웹페이지나**
+  이 서버를 부를 수 있게 됩니다(키를 주지 않았다면 그 페이지가 그대로 모델을 쓸 수 있음).
+
+### 9.8 처음 실행할 때 확인할 점
+
+1. `10_api_server.bat` 창에 `모델 로딩 완료: N초` 가 뜨는가(첫 요청 때)
+2. `11_api_client.bat` 이 `6/6 통과` 로 끝나는가
+3. `usage: prompt=... completion=...` 이 0 이 아닌가 — 0 이면 토크나이저를 못 읽은 것입니다
+   (서버 창에 `토크나이저를 읽지 못했습니다` 가 남습니다). 동작에는 지장이 없습니다.
+4. 이미지 검사에서 `서버가 받은 이미지: image/...` 가 보이는가
+5. VRAM: 모델이 올라간 뒤 `nvidia-smi` 로 9~10GiB 를 쓰는지, 다른 GPU 프로그램이 없는지
+
+이 10·11 단계는 **CUDA GPU 없이 스텁 런타임으로만 검증**했습니다. 실제 GPU 에서의 첫 로딩
+시간·VRAM·동시 생성 속도는 이 PC 에서 처음 확인해야 합니다(14장).
+
+---
+
+## 10. 결과·로그 읽기
 
 - `results/summary.md` — 한 장 요약(단계별 성공/실패, 소요, peak VRAM, 케이스 상세)
 - `results/summary.csv` — 엑셀로 열리는 표(UTF-8 BOM 이라 한글 안 깨짐)
@@ -423,7 +626,7 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
 
 ---
 
-## 10. inputs/ 를 고쳐서 실험하기
+## 11. inputs/ 를 고쳐서 실험하기
 
 `inputs/generate/*.json` 은 공식 `content` 배열 형식 그대로입니다. 이미지 경로는
 이 파일 기준 **상대경로**로 적어 두면, 실행할 때 절대경로로 바꿔 씁니다.
@@ -457,7 +660,7 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
 
 ---
 
-## 11. 문제가 생겼을 때
+## 12. 문제가 생겼을 때
 
 | 단계 | 흔한 원인 | 확인 |
 |---|---|---|
@@ -474,14 +677,22 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
 | 08 | `비전 토큰`·이미지 경로 오류 | vendor 이미지가 없음 → `01_install.bat` 재실행 |
 | 08 | peft 설치 실패 | `08_lora_train.bat` 다시 실행(`01_install.bat` 도 같이 시도) |
 | 09 | 어댑터 없음 | `08_lora_train.bat` 먼저 — 또는 `WEPM_LORA_ADAPTER` 경로 확인 |
-| 99 | 기록 없음 | 00~09 중 하나라도 먼저 실행 |
+| 10 | `address already in use` | 그 포트를 다른 프로그램이 씁니다 → `10_api_server.bat --port 8001` |
+| 10 | 401 `invalid_api_key` | 서버를 `--api-key` 로 띄웠으면 클라이언트도 같은 키를 보내야 합니다 |
+| 10 | 503 `model_load_failed` | 서버 창의 한국어 안내를 보세요(VRAM · 체크포인트 없음). 고친 뒤 다시 요청 |
+| 10 | 첫 요청이 너무 오래 걸림 | lazy load 입니다(20~60초). `--preload` 로 미리 올리거나 기다리세요 |
+| 10 | `usage` 가 0 | 토크나이저를 못 읽은 것입니다. 동작은 정상(9.5) |
+| 11 | `connection refused` | `10_api_server.bat` 이 다른 창에서 떠 있어야 합니다 |
+| 11 | 404 `model_not_found` | `--model` 을 `GET /v1/models` 의 이름으로 |
+| 11 | 이미지 검사 실패 | `01_install.bat` 으로 예제 이미지를 받거나 `--image` 로 직접 지정 |
+| 99 | 기록 없음 | 00~09 중 하나라도 먼저 실행(10·11 은 99 기록을 만들지 않음) |
 
 모든 단계는 실패하면 **그 자리에서 멈추고** 어느 단계가 왜 실패했는지 한국어로
 출력합니다. 종료 코드: `2`=모델 로드 실패, `3`=생성 실패, `1`=그 밖.
 
 ---
 
-## 12. 이 PC 에서 처음 돌릴 때 체크리스트
+## 13. 이 PC 에서 처음 돌릴 때 체크리스트
 
 이 프로젝트는 **리눅스·GPU 없는 환경에서 작성·검증**되었습니다. 실제 CUDA 실행은
 여기서 확인할 수 없었으므로, 처음 실행할 때 아래를 순서대로 보면서 넘어가세요.
@@ -496,14 +707,15 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
 8. `08_lora_train.bat` — `✓ 로딩 완료`, 스텝마다 `loss` 가 숫자로 나오고, 끝에 `peak VRAM` 과
    어댑터 크기가 보이는가 (12GB 에서 여기가 가장 빠듯합니다)
 9. `09_lora_generate.bat` — 두 실행 모두 끝나고 "어댑터 없이 / 어댑터 적용"이 나란히 보이는가
-10. `99_report.bat` — 표가 만들어지고 실패 단계가 없으며, `## LoRA` 항목이 채워졌는가
+10. `10_api_server.bat` + `11_api_client.bat` — `6/6 통과`, `usage` 가 0 이 아닌가(9.8)
+11. `99_report.bat` — 표가 만들어지고 실패 단계가 없으며, `## LoRA` 항목이 채워졌는가
 
 **여기서 처음 보는 오류가 나오면** `logs/` 의 해당 단계 로그 마지막 20줄이
 가장 정확한 단서입니다. 그 로그를 그대로 보내 주시면 원인을 좁힐 수 있습니다.
 
 ---
 
-## 13. 검증한 것 / 검증하지 못한 것
+## 14. 검증한 것 / 검증하지 못한 것
 
 확인함(작성 환경에서 실제로 실행):
 
@@ -532,6 +744,27 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
 - 공식 학습 코드가 Windows 에서 설치·실행되는지 소스·PyPI 메타데이터로 판정
   (nccl 부재, verl→ray Windows 휠 부재)
 
+API 서버·클라이언트(10·11) — **스텁 런타임**으로 실제 HTTP 까지 돌려 확인:
+
+- `wepm_server.py` 를 **실제 프로세스(uvicorn)** 로 띄우고 `/health` · `/v1/models` 응답 확인
+- lazy load: 로딩 전 `/health` 는 `model_loaded:false` 로 즉시 응답, 첫 요청 뒤 `true`
+- 공식 `openai` SDK 로 `wepm_client.py` 6검사 전부 통과(모델 목록 · 텍스트 · 이미지 ·
+  임베딩 · decide · 404 오류 형식). SDK 가 응답을 자기 모델로 파싱하므로 키 이름·타입이
+  OpenAI 형식과 다르면 여기서 실패합니다
+- `stream:true` — SSE 한 청크 + `data: [DONE]`, SDK 가 텍스트를 합쳐 받는지
+- `max_tokens` 적용 · `finish_reason`(stop/length) · `usage` 토큰 수(토크나이저 있을 때/
+  없을 때 0) · `temperature` 미적용 표기(`x_wepm`)
+- 이미지: HEIC → PNG data URI 를 서버가 임시 파일로 풀어 공식 content 로 넘기고, 요청 뒤
+  임시 폴더가 지워지는지
+- 임베딩: `dimensions=512` 축약, `encoding_format=float`/`base64` 둘 다 같은 값인지,
+  config 에 없는 차원은 400 인지
+- 오류 형식: 400(빈 messages·없는 역할·http 이미지 URL·n>1·형식 오류), 401(키 없음/틀림),
+  404(`model_not_found`), 503(`model_load_failed` + 한국어 안내 분기)
+- `--preload` · `--api-key` · `--lora` 조합: 어댑터 1회 부착, 모든 생성에 적용,
+  `wepm-4b-lora` 목록 노출, `embed`/`decide` 는 베이스
+- 동시 요청 4건: 모델 로딩 1회 · 모두 200
+- `.bat` 두 개: ASCII · CRLF · `_common.bat` 패턴(05·09 와 같은 구조)
+
 확인하지 못함(이 환경에 CUDA GPU 가 없음):
 
 - 실제 모델 로딩 시간·peak VRAM·생성 품질 (03~09 실행 결과)
@@ -542,6 +775,9 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
   대조했지만 실행 확인은 못 함)
 - `_oneload.bat` 의 실제 로딩 시간·VRAM (스텁으로는 1회 로딩만 확인. 실측은 GPU 에서
   `04_generate.bat` 과 `04_generate_oneload.bat` 의 소요 시간을 비교하면 됩니다)
+- 10·11 의 **실제 GPU** 동작: 첫 로딩 시간·VRAM, 실제 토크나이저 파일 유무(usage 가 0 이
+  아닌지), HEIC 임시 파일 경로를 공식 런타임이 그대로 받는지, `/v1/decide` 의 `images`
+  형식, 긴 생성에서의 KV 여유, 동시 요청 시 체감 대기 시간
 
 ---
 

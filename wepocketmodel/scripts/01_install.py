@@ -24,13 +24,19 @@ PyPI 의 Windows 용 torch 휠은 **CPU 전용**입니다. 그래서
 3) 공식 저장소 클론(이미 있으면 pull)
 4) requirements-notorch.txt 로 나머지 의존성 설치
 5) peft 설치 — LoRA 어댑터(08·09단계)의 재료
-6) 검증: torch CUDA 사용 가능 여부, 핵심 패키지 import, 공식 CLI --help 드라이런
+6) API 서버 패키지(fastapi · uvicorn)와 openai SDK 설치 — 10·11단계
+7) 검증: torch CUDA 사용 가능 여부, 핵심 패키지 import, 공식 CLI --help 드라이런
 
 peft 를 여기서 까는 이유: 공식 `inference/requirements.txt` 에는 peft 가 없습니다.
 그런데 `--lora` 로 어댑터를 씌우려면 peft 가 있어야 하고, 08단계도 peft 로 학습합니다.
 설치 단계를 두 번 거치지 않도록 여기서 함께 설치합니다(버전은 공식
 `finetune/requirements.txt` 와 같은 0.18.1). 설치에 실패해도 03~06 은 그대로
 동작해야 하므로 경고만 남기고 계속합니다. 08단계가 다시 한 번 시도합니다.
+
+API 패키지를 여기서 까는 이유: 10단계(API 서버)는 fastapi·uvicorn, 11단계(클라이언트)는
+openai SDK 가 필요합니다. 공식 requirements 에는 없으므로 따로 설치합니다. 이후에 코드를
+받아 쓰는 경우처럼 이 단계를 건너뛰어도, 10·11 `.bat` 이 같은 패키지를 스스로 깔려고
+시도합니다(없으면 한국어로 안내).
 """
 
 from __future__ import annotations
@@ -47,6 +53,8 @@ from wepm_common import (  # noqa: E402
 TORCH_PACKAGES = ("torch", "torchvision")
 REPO_URL = "https://github.com/Tencent/WePocketModel"
 PEFT_PIN = "0.18.1"          # 공식 finetune/requirements.txt 와 같은 버전
+# 10단계(API 서버)와 11단계(클라이언트)에 필요한 패키지.
+API_PACKAGES = ("fastapi", "uvicorn", "openai")
 
 
 def split_package(line: str) -> str:
@@ -202,9 +210,32 @@ def main() -> int:
         step.note("peft 설치 실패 — LoRA 단계(08/09)가 실행되지 않을 수 있음")
 
     # ------------------------------------------------------------------
-    # 6) 검증
+    # 6) API 서버·클라이언트 패키지 (10·11단계)
     # ------------------------------------------------------------------
-    step.say("\n[6] 검증")
+    # 공식 requirements 에는 없습니다. 이 단계를 건너뛰어도 10·11 `.bat` 이 다시 시도하므로,
+    # 실패해도 경고만 남기고 계속합니다(추론 단계와 무관).
+    step.say("\n[6] API 패키지 (fastapi · uvicorn · openai — 10·11단계)")
+    code = step.run(
+        ["uv", "pip", "install", "--python", str(VENV_PY), *API_PACKAGES],
+        label="fastapi · uvicorn · openai", timeout=900,
+    )
+    api_ok = code == 0 and step.run(
+        [str(VENV_PY), "-c",
+         "import fastapi, uvicorn, openai;"
+         "print('fastapi', fastapi.__version__, 'uvicorn', uvicorn.__version__,"
+         " 'openai', openai.__version__)"],
+        label="API 패키지 확인", timeout=180,
+    ) == 0
+    if not api_ok:
+        step.say("  ⚠ API 패키지(fastapi·uvicorn·openai)를 설치하지 못했습니다.")
+        step.say("    - 03~09 단계(추론·LoRA)는 이 패키지 없이도 동작합니다.")
+        step.say("    - 10_api_server.bat / 11_api_client.bat 이 실행될 때 다시 시도합니다.")
+        step.note("API 패키지 설치 실패 — 10/11단계가 실행되지 않을 수 있음")
+
+    # ------------------------------------------------------------------
+    # 7) 검증
+    # ------------------------------------------------------------------
+    step.say("\n[7] 검증")
     probe = (
         "import torch, transformers, PIL, numpy, safetensors; "
         "import pillow_heif; "
@@ -229,7 +260,8 @@ def main() -> int:
 
     step.add_case(name="install", status="ok" if cuda_ok else "warn",
                   cuda_available=True if cuda_ok else None,
-                  peft="ok" if peft_ok else "missing")
+                  peft="ok" if peft_ok else "missing",
+                  api_packages="ok" if api_ok else "missing")
     if not cuda_ok:
         step.note("CUDA 사용 불가 - 드라이버/휠 조합 확인 필요")
         step.say("\n  ⚠ torch 는 설치됐지만 CUDA 를 쓰지 못합니다.")
