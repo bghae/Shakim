@@ -70,6 +70,7 @@ wepocketmodel/
 ├── 09_lora_generate_oneload.bat  09 를 모델 1회 + 어댑터 1회로
 ├── 10_api_server.bat       모델 1회 로딩 → OpenAI 형식 API 서버(계속 떠 있음)
 ├── 11_api_client.bat       그 서버를 OpenAI SDK 로 검증(6가지)
+├── 12_api_cli.bat          그 서버를 손으로 쓰는 대화형 CLI(chat·embed·decide)
 ├── 99_report.bat           전체 결과를 CSV·MD 한 장으로 (항상 마지막)
 ├── _common.bat, _findpy.bat  (내부용 공통 준비)
 ├── inputs/                 실행할 요청 원본(JSON) — 여기를 고쳐서 실험
@@ -83,6 +84,7 @@ wepocketmodel/
 │   ├── wepm_oneload.py     모델을 한 번만 올려 여러 케이스를 돌리는 엔진(_oneload 용)
 │   ├── wepm_server.py      API 서버(FastAPI·uvicorn, 10단계)
 │   ├── wepm_client.py      API 검증 클라이언트(openai SDK, 11단계)
+│   ├── wepm_cli.py         API 대화형 CLI(표준 라이브러리만, 12단계)
 │   ├── wepm_lora.py        LoRA 어댑터 경로·형식 검사(08/09 공통)
 │   ├── wepm_lora_train.py  단일 GPU LoRA 학습(공식 모델·손실 코드 사용)
 │   └── 00..09, 99_*.py     단계별 본체
@@ -116,6 +118,7 @@ wepocketmodel/
 | `09_lora_generate.bat` | 같은 입력을 어댑터 없이/있게 두 번 | 공식 CLI 가 `--lora` 를 받는가, 출력이 달라지는가 | 1~3분 | `results/raw/09-*` |
 | `10_api_server.bat` | 모델을 한 번 올려 OpenAI 형식으로 서비스(계속 실행) | 다른 프로그램이 HTTP 로 부를 수 있는가 | 첫 요청 전 로딩 20~60초 | (서버 창) |
 | `11_api_client.bat` | 그 서버를 OpenAI SDK 로 6가지 검증 | 응답 스키마·상태 코드·오류 형식 | 1~3분 | (화면 출력) |
+| `12_api_cli.bat` | 그 서버와 대화하듯 세 서비스를 시험(chat·embed·decide) | 생성 품질·임베딩 유사도·판단 확률 | 사람이 그만둘 때까지 | (화면 출력) |
 | `99_report.bat` | 결과 모으기 | 어디까지 됐고 얼마나 걸렸나 | 1초 | `results/summary.csv`, `summary.md` |
 
 `03` 까지 통과하면 **설치 성공**입니다. 04~06 은 같은 모델을 쓰므로, 하나가 되면
@@ -418,17 +421,18 @@ Windows 에서는 설치조차 안 됩니다(7.1 참고). 그래서 08단계는 
 
 ---
 
-## 9. API 서버(10) · 검증 클라이언트(11) — 다른 프로그램에서 모델 부르기
+## 9. API 서버(10) · 검증 클라이언트(11) · 대화형 CLI(12) — 다른 프로그램에서 모델 부르기
 
-`03`~`09` 는 "한 번 실행하면 끝"입니다. `10`·`11` 은 다릅니다. `10_api_server.bat` 은
+`03`~`09` 는 "한 번 실행하면 끝"입니다. `10`~`12` 는 다릅니다. `10_api_server.bat` 은
 **모델을 GPU 에 한 번만 올려 두고 HTTP 로 서비스하는 서버**이고, `11_api_client.bat` 은
-그 서버를 **공식 OpenAI SDK** 로 불러 6가지를 확인하는 클라이언트입니다. 다른 프로그램
-(내 파이썬 코드, LangChain, 채팅 UI, curl)에서 `base_url` 만 바꿔 쓰기 위한 것입니다.
+그 서버를 **공식 OpenAI SDK** 로 불러 6가지를 자동 검증하는 클라이언트, `12_api_cli.bat` 은
+같은 서버를 **손으로 써 보는 대화형 CLI** 입니다(9.9). 다른 프로그램(내 파이썬 코드,
+LangChain, 채팅 UI, curl)에서 `base_url` 만 바꿔 쓰기 위한 것입니다.
 
 ```
 10_api_server.bat   (창을 닫지 않고 계속 실행)
         ↑  HTTP (OpenAI 형식)
-11_api_client.bat · 내 코드 · curl · 채팅 UI
+11_api_client.bat · 12_api_cli.bat · 내 코드 · curl · 채팅 UI
 ```
 
 ### 9.1 실행 (창 두 개)
@@ -438,7 +442,8 @@ rem  터미널 1 — 이 창이 곧 서버입니다. Ctrl+C 로 끕니다.
 10_api_server.bat
 
 rem  터미널 2 — 서버가 떠 있는 상태에서
-11_api_client.bat
+11_api_client.bat     rem 자동 검증 6가지(6/6 통과면 정상)
+12_api_cli.bat        rem 손으로 써 보기(chat / embed / decide, 9.9)
 ```
 
 - 기본 주소 `http://127.0.0.1:8000`, 대화형 문서 `http://127.0.0.1:8000/docs`
@@ -609,6 +614,56 @@ curl -X POST http://127.0.0.1:8000/v1/decide ^
 이 10·11 단계는 **CUDA GPU 없이 스텁 런타임으로만 검증**했습니다. 실제 GPU 에서의 첫 로딩
 시간·VRAM·동시 생성 속도는 이 PC 에서 처음 확인해야 합니다(14장).
 
+### 9.9 대화형 CLI(12) — 세 서비스를 손으로 써 보기
+
+`11_api_client.bat` 은 "검사"입니다. `12_api_cli.bat` 은 **터미널에서 문장을 치면 바로 답이
+오는** 대화형 도구입니다. 서버 창(10)은 그대로 두고 다른 창에서 실행합니다.
+
+```bat
+10_api_server.bat        rem 창 1 — 이 창이 서버
+12_api_cli.bat           rem 창 2 — 여기서 대화
+```
+
+세 가지 서비스를 `/mode` 로 언제든 바꿉니다. 프롬프트에 지금 모드·모델·첨부 이미지 수가
+보입니다.
+
+| 모드 | 명령 | 하는 일 | 엔드포인트 |
+|---|---|---|---|
+| ① chat | `/mode chat` (`/chat`, `/1`) | 멀티턴 대화. 첨부 이미지는 `image_url` data URI 로 함께 전송 | `/v1/chat/completions` |
+| ② embed | `/mode embed` (`/embed`, `/2`) | 벡터 차원·L2 노름·앞부분 값 + **직전 문장과의 코사인 유사도** 자동 계산 | `/v1/embeddings` |
+| ③ decide | `/mode decide` (`/decide`, `/3`) | 상황·유형·후보를 대화로 물어 공식 decision 요청을 만들어 전송 | `/v1/decide` (비표준) |
+
+주요 명령어 (전체는 실행 중 `/help`):
+
+| 명령 | 설명 |
+|---|---|
+| `/img <경로>` (`/image`) | 이미지 첨부. 여러 장 가능. 탐색기에서 창으로 끌어다 놓아도 되고, 드래그 시 붙는 따옴표는 자동 제거 |
+| `/imgs`, `/clear-img` | 대기 중인 첨부 목록 · 첨부 취소 |
+| `/clear` | chat: 대화 이력 지우기 · embed: 유사도 비교 기준(직전 벡터) 지우기 |
+| `/history` | 지금까지의 대화 보기 |
+| `/system <문장>` / `/system off` | 시스템 프롬프트 설정 · 해제 |
+| `/tokens <N>` | `max_tokens` 조절(기본 64, 실제로 적용됨) |
+| `/dim <N>` / `/dim off` | 임베딩 MRL 차원(예: `/dim 512`) 지정 · 해제 |
+| `/example [choice\|score\|noul]` | `inputs/decision/*.json` 예제를 그대로 보내 봄 |
+| `/file <경로.json>` | 직접 만든 decision JSON 파일 전송 |
+| `/again` | 마지막 판단 요청을 다시 전송 |
+| `/models`, `/model <이름>`, `/health` | 서버 조회 · 모델 변경 · 상태 확인 |
+| `/quit`, `/exit`, `/q` | 종료 (Ctrl+C · Ctrl+D 도 같은 효과) |
+
+**decide 모드에서 이미지를 쓰는 경우**: 이미지는 공식 규격대로 요청의 `images` 에 데이터
+URI 로 들어가며 **최대 8장**입니다. 초과하면 보내기 전에 알려 줍니다.
+
+이 클라이언트가 지키는 규칙(서버 코드에서 확인한 것):
+
+- 이미지는 `data:image/...;base64,` 만 서버가 받습니다. 그래서 파일을 읽어 변환해 보내고,
+  HEIC/HEIF 는 PIL(+pillow-heif)로 PNG 로 바꿉니다(없으면 원본 그대로). 실행에는
+  **추가 설치가 필요 없습니다** — 표준 라이브러리(urllib)만 씁니다.
+- `/v1/embeddings` 는 **텍스트만** 받습니다. embed 모드에서 이미지를 첨부하면 쓰이지 않는다고
+  알려 줍니다(이미지 임베딩은 서버 미지원).
+- 대화 이력에는 **텍스트만** 쌓입니다. 첨부 이미지는 그 턴에만 전송되고, 전송이 끝나면 대기
+  목록이 자동으로 비워집니다(다음 턴에 실수로 재전송하지 않게).
+- `temperature`·`top_p`·`stop` 은 서버가 적용하지 않으므로 CLI 에도 넣지 않았습니다.
+
 ---
 
 ## 10. 결과·로그 읽기
@@ -685,6 +740,9 @@ curl -X POST http://127.0.0.1:8000/v1/decide ^
 | 11 | `connection refused` | `10_api_server.bat` 이 다른 창에서 떠 있어야 합니다 |
 | 11 | 404 `model_not_found` | `--model` 을 `GET /v1/models` 의 이름으로 |
 | 11 | 이미지 검사 실패 | `01_install.bat` 으로 예제 이미지를 받거나 `--image` 로 직접 지정 |
+| 12 | `connection refused` | `10_api_server.bat` 이 다른 창에서 떠 있어야 합니다(9.9) |
+| 12 | 401 `invalid_api_key` | 서버를 `--api-key` 로 띄웠다면 `12_api_cli.bat --api-key <키>` |
+| 12 | 이미지 첨부가 안 됨 | `png·jpg·webp·heic·bmp·gif·tiff` 50MB 이하인지, 경로 따옴표가 남지 않았는지 |
 | 99 | 기록 없음 | 00~09 중 하나라도 먼저 실행(10·11 은 99 기록을 만들지 않음) |
 
 모든 단계는 실패하면 **그 자리에서 멈추고** 어느 단계가 왜 실패했는지 한국어로
@@ -708,6 +766,8 @@ curl -X POST http://127.0.0.1:8000/v1/decide ^
    어댑터 크기가 보이는가 (12GB 에서 여기가 가장 빠듯합니다)
 9. `09_lora_generate.bat` — 두 실행 모두 끝나고 "어댑터 없이 / 어댑터 적용"이 나란히 보이는가
 10. `10_api_server.bat` + `11_api_client.bat` — `6/6 통과`, `usage` 가 0 이 아닌가(9.8)
+    + `12_api_cli.bat` — `/health` 가 정상, 문장 하나에 답이 오고, `/mode embed` 에서
+    같은 뜻 문장의 유사도가 무관한 문장보다 높은가(9.9)
 11. `99_report.bat` — 표가 만들어지고 실패 단계가 없으며, `## LoRA` 항목이 채워졌는가
 
 **여기서 처음 보는 오류가 나오면** `logs/` 의 해당 단계 로그 마지막 20줄이
@@ -765,6 +825,14 @@ API 서버·클라이언트(10·11) — **스텁 런타임**으로 실제 HTTP �
 - 동시 요청 4건: 모델 로딩 1회 · 모두 200
 - `.bat` 두 개: ASCII · CRLF · `_common.bat` 패턴(05·09 와 같은 구조)
 
+대화형 CLI(12) — 같은 **스텁 런타임 + 실제 HTTP** 로 시나리오를 끝까지 흘려 확인:
+
+- 표준입력으로 `/health` · `/models` · 채팅(텍스트, 그리고 드래그앤드롭 형태의 따옴표 경로 이미지 1장) · `/history` · `/system` · `/tokens` · `/clear` · `/mode` 전환 · `/quit`
+- 임베딩 3문장: 차원·L2 노름·앞부분 값 출력, 직전 문장과의 코사인 자동 계산(같은 뜻이 무관한 문장보다 큼), `/dim 512` 축약과 차원 불일치 안내, `/dim off`
+- 판단: choice 위저드(상황→유형→지시→후보→확인) 전송, `score` 위저드, `/example noul` · `/example score` · `/file inputs/decision/choice.json` · `/again` — 확률 분포/`noul` 확률 표시
+- 오류 안내: 없는 파일, 이미지 아닌 파일(.txt), HEIC→PNG 변환, 401(틀린 키), 404(없는 모델), 400(`dimensions=9999` → 서버가 지원 차원 목록을 알려 줌), 서버 미기동(`connection refused`)
+- Ctrl+D(표준입력 끝)와 `/quit` 모두 종료 코드 0, `.bat` ASCII · CRLF 확인
+
 확인하지 못함(이 환경에 CUDA GPU 가 없음):
 
 - 실제 모델 로딩 시간·peak VRAM·생성 품질 (03~09 실행 결과)
@@ -778,6 +846,9 @@ API 서버·클라이언트(10·11) — **스텁 런타임**으로 실제 HTTP �
 - 10·11 의 **실제 GPU** 동작: 첫 로딩 시간·VRAM, 실제 토크나이저 파일 유무(usage 가 0 이
   아닌지), HEIC 임시 파일 경로를 공식 런타임이 그대로 받는지, `/v1/decide` 의 `images`
   형식, 긴 생성에서의 KV 여유, 동시 요청 시 체감 대기 시간
+- 12 의 **실제 모델** 동작: 이미지 이해 품질, 실제 HEIC 사진이 판단(`request.images`)에
+  그대로 들어가는지, 긴 대화 이력에서 프롬프트가 얼마나 길어지는지, Windows 터미널에서
+  한글·막대 문자(█)가 깨지지 않는지
 
 ---
 
