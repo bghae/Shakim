@@ -10,13 +10,20 @@ PyPI 의 Windows 용 torch 휠은 **CPU 전용**입니다. 그래서
 `torch.cuda.is_available()` 이 False 가 되고 모델을 GPU 에 못 올립니다.
 (예전 NIM 프로젝트에서 겪은 것과 같은 함정입니다.)
 
+저장소를 의존성보다 먼저 받는 이유
+----------------------------------
+나머지 의존성 설치([4])는 공식 저장소의 `inference/requirements.txt` 에서 torch 줄만
+빼서 씁니다. 즉 그 파일이 있어야 목록을 만들 수 있습니다. 그래서 클론은 PyTorch 다음,
+의존성 설치보다 앞에서 합니다. (예전에는 클론이 뒤에 있어서, 처음 설치할 때
+`vendor/WePocketModel` 이 아직 없어 "공식 requirements.txt 가 없습니다" 로 멈췄습니다.)
+
 이 단계가 하는 일
 -----------------
 1) uv / git 확인
 2) torch + torchvision (CUDA 12.8 휠) 설치
-3) requirements-notorch.txt 로 나머지 의존성 설치
-4) peft 설치 — LoRA 어댑터(08·09단계)의 재료
-5) 공식 저장소 클론(이미 있으면 pull)
+3) 공식 저장소 클론(이미 있으면 pull)
+4) requirements-notorch.txt 로 나머지 의존성 설치
+5) peft 설치 — LoRA 어댑터(08·09단계)의 재료
 6) 검증: torch CUDA 사용 가능 여부, 핵심 패키지 import, 공식 CLI --help 드라이런
 
 peft 를 여기서 까는 이유: 공식 `inference/requirements.txt` 에는 peft 가 없습니다.
@@ -117,9 +124,54 @@ def main() -> int:
         return 1
 
     # ------------------------------------------------------------------
-    # 3) 나머지 의존성 (transformers, pillow-heif 등)
+    # 3) 공식 저장소 (clone 또는 pull)
+    #    [4] 의존성 설치가 vendor/.../inference/requirements.txt 를 읽으므로
+    #    반드시 의존성보다 먼저 받아 둡니다.
     # ------------------------------------------------------------------
-    step.say("\n[3] 나머지 의존성 설치")
+    step.say("\n[3] 공식 저장소(Tencent/WePocketModel)")
+    if (VENDOR_INFERENCE / "infer.py").is_file():
+        step.say("  이미 있습니다. 최신으로 당겨 봅니다(실패해도 진행).")
+        code = step.run(["git", "-C", str(VENDOR_DIR), "pull", "--ff-only"],
+                        label="git pull --ff-only", timeout=300)
+        if code != 0:
+            step.say("  · pull 실패는 치명적이지 않습니다. 지금 있는 사본으로 계속합니다.")
+    else:
+        VENDOR_DIR.parent.mkdir(parents=True, exist_ok=True)
+        if VENDOR_DIR.exists():
+            # 지난 실행에서 클론이 중간에 끊기면 빈 폴더나 반쯤 받은 폴더가 남습니다.
+            # 그대로 git clone 하면 "destination path already exists" 로 또 멈춥니다.
+            if (VENDOR_DIR / ".git").exists():
+                step.say("  이전 클론이 미완성입니다. 이어받기를 시도합니다.")
+                code = step.run(["git", "-C", str(VENDOR_DIR), "pull", "--ff-only"],
+                                label="git pull --ff-only(미완성 클론)", timeout=600)
+            elif not any(VENDOR_DIR.iterdir()):
+                step.say("  지난 실행이 남긴 빈 폴더를 지우고 새로 클론합니다.")
+                VENDOR_DIR.rmdir()
+                code = step.run(["git", "clone", "--depth", "1", REPO_URL, str(VENDOR_DIR)],
+                                label="git clone --depth 1", timeout=900)
+            else:
+                step.say(f"  ✗ {VENDOR_DIR} 가 있지만 공식 저장소가 아닙니다.")
+                step.say("    - 이 폴더를 비운 뒤 다시 실행하세요"
+                         "(직접 넣어 둔 파일이 있다면 먼저 다른 곳으로 옮기세요).")
+                step.finish("fail")
+                return 1
+        else:
+            code = step.run(["git", "clone", "--depth", "1", REPO_URL, str(VENDOR_DIR)],
+                            label="git clone --depth 1", timeout=900)
+        if code != 0 or not (VENDOR_INFERENCE / "infer.py").is_file():
+            step.say("  ✗ 공식 저장소를 준비하지 못했습니다.")
+            if VENDOR_DIR.exists():
+                step.say(f"    - {VENDOR_DIR} 안이 온전하지 않습니다(중간에 끈 클론).")
+                step.say("    - 이 폴더를 지우고 01_install.bat 을 다시 실행하면 새로 받습니다.")
+            else:
+                step.say("    - 네트워크 또는 git 설치를 확인하세요(방화벽에서 github.com 확인).")
+            step.finish("fail")
+            return 1
+
+    # ------------------------------------------------------------------
+    # 4) 나머지 의존성 (transformers, pillow-heif 등)
+    # ------------------------------------------------------------------
+    step.say("\n[4] 나머지 의존성 설치")
     requirements = write_filtered_requirements()
     step.say(f"  torch 제외 목록 생성: {requirements.relative_to(ROOT)}")
     code = step.run(
@@ -132,9 +184,9 @@ def main() -> int:
         return 1
 
     # ------------------------------------------------------------------
-    # 3-b) peft (LoRA 어댑터 학습·적용의 재료)
+    # 5) peft (LoRA 어댑터 학습·적용의 재료)
     # ------------------------------------------------------------------
-    step.say("\n[3-b] peft (LoRA 어댑터 — 08·09단계)")
+    step.say("\n[5] peft (LoRA 어댑터 — 08·09단계)")
     code = step.run(
         ["uv", "pip", "install", "--python", str(VENV_PY), f"peft=={PEFT_PIN}"],
         label=f"peft {PEFT_PIN}", timeout=900,
@@ -150,26 +202,7 @@ def main() -> int:
         step.note("peft 설치 실패 — LoRA 단계(08/09)가 실행되지 않을 수 있음")
 
     # ------------------------------------------------------------------
-    # 4) 공식 저장소
-    # ------------------------------------------------------------------
-    step.say("\n[5] 공식 저장소(Tencent/WePocketModel)")
-    if (VENDOR_INFERENCE / "infer.py").is_file():
-        step.say("  이미 있습니다. 최신으로 당겨 봅니다(실패해도 진행).")
-        code = step.run(["git", "-C", str(VENDOR_DIR), "pull", "--ff-only"],
-                        label="git pull --ff-only", timeout=300)
-        if code != 0:
-            step.say("  · pull 실패는 치명적이지 않습니다. 지금 있는 사본으로 계속합니다.")
-    else:
-        VENDOR_DIR.parent.mkdir(parents=True, exist_ok=True)
-        code = step.run(["git", "clone", "--depth", "1", REPO_URL, str(VENDOR_DIR)],
-                        label="git clone --depth 1", timeout=900)
-        if code != 0:
-            step.say("  ✗ 클론 실패. 네트워크 또는 git 설치를 확인하세요.")
-            step.finish("fail")
-            return 1
-
-    # ------------------------------------------------------------------
-    # 5) 검증
+    # 6) 검증
     # ------------------------------------------------------------------
     step.say("\n[6] 검증")
     probe = (

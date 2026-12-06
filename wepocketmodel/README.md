@@ -57,7 +57,7 @@ WePM 은 **백본 하나(4B)** 에 능력별 머리만 붙여 셋을 한꺼번�
 wepocketmodel/
 ├── config.bat              ←★ 여기만 고치면 됩니다(모델·파이썬 버전·VRAM 기준)
 ├── 00_check_env.bat        환경 점검(설치 전에도 실행 가능)
-├── 01_install.bat          venv + PyTorch(CUDA) + 의존성 + 공식 저장소
+├── 01_install.bat          venv + PyTorch(CUDA) + 공식 저장소 + 의존성
 ├── 02_download_model.bat   체크포인트 내려받기(이어받기·검증)
 ├── 03_smoke.bat            모델 로드 + 짧은 생성  ← "설치 성공" 판정
 ├── 04_generate.bat         생성 4케이스(텍스트/이미지/섞임)
@@ -98,7 +98,7 @@ wepocketmodel/
 | 단계 | 하는 일 | 확인하는 것 | 대략 소요 | 산출물 |
 |---|---|---|---|---|
 | `00_check_env.bat` | GPU·드라이버·VRAM·RAM·디스크, 체크포인트 유무, KV 한 줄 | 내 PC에서 4B가 되나 | 5초 | `results/steps/00-*.json` |
-| `01_install.bat` | `.venv` 생성, torch 2.10.0(CUDA 12.8), 의존성+peft, 공식 저장소 클론 | CUDA 사용 가능, `infer.py --help` 통과 | 5~15분(내려받기) | `.venv/`, `vendor/` |
+| `01_install.bat` | `.venv` 생성, torch 2.10.0(CUDA 12.8), 공식 저장소 클론, 의존성+peft | CUDA 사용 가능, `infer.py --help` 통과 | 5~15분(내려받기) | `.venv/`, `vendor/` |
 | `02_download_model.bat` | `hf download` 로 9.1GB, 이어받기, 샤드 크기 검증 | 파일이 반쪽이 아닌가 | 5~30분(회선) | `checkpoints/WePocketModel1.0-4B/` |
 | `03_smoke.bat` | 모델을 **한 번** 올리고 짧은 생성 1건 | 로드 시간, peak VRAM/RAM, KV 여유 | 1~2분 | `results/raw/03-*.json` |
 | `04_generate.bat` | 공식 CLI 생성 4케이스 | 한국어 답, 이미지 이해, 순서 지키기 | 2~4분 | `results/raw/04-*` |
