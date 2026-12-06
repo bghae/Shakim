@@ -27,7 +27,8 @@ echo.
 echo [FAIL] 09-lora-generate (oneload) exited with code %RC%.
 echo   - No adapter? Run 08_lora_train.bat first.
 echo   - peft missing? 01_install.bat installs it.
-echo   - VRAM problem? Same as 03_smoke: close GPU apps, or --min-free-gib 0.5.
+echo   - VRAM problem? Close GPU apps, or set WEPM_MIN_FREE_GIB in config.bat
+echo     (09_lora_generate.py has no --min-free-gib option).
 echo   - Details: newest file in logs\
 goto :end_fail
 
