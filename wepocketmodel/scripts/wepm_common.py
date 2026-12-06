@@ -176,6 +176,15 @@ class Step:
             pass
 
     # -- 출력 -------------------------------------------------------------
+    def log_stream(self):
+        """이 단계의 로그 파일 스트림.
+
+        `say()` 를 거치지 않는 출력(외부 라이브러리의 print, 경고)도 로그에 남기고 싶을 때
+        씁니다. `wepm_oneload` 가 모델을 한 번만 올리고 같은 프로세스에서 돌 때, 그 구간의
+        stdout 을 화면과 이 파일에 동시에 쓰려고 사용합니다.
+        """
+        return self._log
+
     def say(self, *lines: str) -> None:
         for line in lines:
             print(line, flush=True)

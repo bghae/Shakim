@@ -12,6 +12,12 @@
 요청 1건 = 프로세스 1개라서 타입마다 모델을 다시 올리지만(4B 기준 20초 안팎),
 "공식 CLI 로 그 타입이 실제로 도는가"를 확인하는 것이 이 단계의 목적입니다.
 
+`--oneload` (06_decision_oneload.bat)
+-------------------------------------
+같은 요청들을 **모델 1회 로딩**으로 연속 처리합니다. 공식 CLI 대신 같은 런타임을
+프로세스 안에서 한 번 올리고 `model.decide()` 를 반복합니다(공식 infer.py
+`--task decision` 과 같은 호출·같은 결과 구조). 플래그가 없으면 기본 동작 그대로입니다.
+
 요청 JSON 형식(inference/runtime_sources/decision_protocol.py 에서 확인한 실제 규격)
   {"state": "...",                      # 평가할 상황(문자열 또는 객체)
    "questions": {"q": {
@@ -36,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import wepm_common as common  # noqa: E402
 import wepm_host  # noqa: E402
+import wepm_oneload  # noqa: E402
 from wepm_common import (  # noqa: E402
     INPUTS_DIR, RAW_DIR, ROOT, VENV_PY, Step, require_checkpoint, require_vendor,
 )
@@ -96,6 +103,8 @@ def show(step: Step, kind: str, labels: dict[str, str], answers: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description="판단 태스크 확인(공식 CLI)")
     parser.add_argument("--only", help="choice / score / noul 중 하나만")
+    parser.add_argument("--oneload", action="store_true",
+                        help="모델을 한 번만 올리고 모든 케이스를 연속 판단(06_decision_oneload.bat)")
     args = parser.parse_args()
 
     step = Step("06-decision", "판단(decision) — choice / score / noul")
@@ -112,6 +121,17 @@ def main() -> int:
         return 1
 
     min_free = wepm_host.resolve_min_free_gib(None)
+
+    # --oneload: 모델을 한 번만 올리고 아래 케이스를 모두 그 모델로 돌립니다.
+    engine = None
+    if args.oneload:
+        engine = wepm_oneload.OneLoadEngine(ckpt, min_free_gib=min_free, step=step)
+        code = engine.load_with_report()
+        if code != 0:
+            step.add_case(name="load", status="fail")
+            step.finish("fail", mode="oneload")
+            return code
+
     failures = 0
     for path in files:
         request = json.loads(path.read_text(encoding="utf-8"))
@@ -127,14 +147,18 @@ def main() -> int:
         out_json = RAW_DIR / f"06-decision-{path.stem}-{step.stamp}.json"
         sampler = common.ResourceSampler()
         sampler.watch()
-        argv = [str(VENV_PY), str(ROOT / "scripts" / "wepm_runner.py"),
-                "--model", str(ckpt), "--task", "decision",
-                "--decision-json", str(path),
-                "--output", str(out_json)]
-        if min_free is not None:
-            argv += ["--min-free-gib", str(min_free)]
         started = time.monotonic()
-        code = step.run(argv, label="공식 infer.py --task decision", sampler=sampler)
+        if engine is not None:
+            code = engine.decide_case(request, out_json, step=step,
+                                      label="공식 런타임 decision (모델 재사용)")
+        else:
+            argv = [str(VENV_PY), str(ROOT / "scripts" / "wepm_runner.py"),
+                    "--model", str(ckpt), "--task", "decision",
+                    "--decision-json", str(path),
+                    "--output", str(out_json)]
+            if min_free is not None:
+                argv += ["--min-free-gib", str(min_free)]
+            code = step.run(argv, label="공식 infer.py --task decision", sampler=sampler)
         elapsed = time.monotonic() - started
         sampler.stop()
 
@@ -156,6 +180,9 @@ def main() -> int:
         step.add_case(name=path.stem, status="ok", seconds=elapsed,
                       peak_vram_gib=round(sampler.peak_gpu_mib / 1024, 2) or None, **extra)
 
+    if engine is not None:      # 한 번 올린 모델을 내려 VRAM 을 돌려줍니다(공식 CLI 의 finally).
+        engine.close()
+
     step.say("")
     step.say("=" * 68)
     if failures:
@@ -165,7 +192,9 @@ def main() -> int:
     else:
         step.say(f"  ✓ {len(files)}개 타입 모두 성공. 99_report.bat 으로 전체 요약을 만드세요.")
     step.say("=" * 68)
-    step.finish("ok" if not failures else "fail")
+    extra = ({"mode": "oneload", "load_seconds": round(engine.load_seconds, 1)}
+             if engine is not None else {})
+    step.finish("ok" if not failures else "fail", **extra)
     return 0 if not failures else 1
 
 

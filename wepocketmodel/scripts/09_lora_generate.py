@@ -12,6 +12,15 @@
   · 출력이 '좋아졌는가'는 여기서 판정하지 않습니다. 스텝이 아주 적어서
     품질 비교가 의미 없기 때문입니다. 바뀌었는지만 봅니다.
 
+`--oneload` (09_lora_generate_oneload.bat)
+------------------------------------------
+같은 비교를 **모델 1회 + 어댑터 1회**로 합니다. 공식 CLI 는 `--lora` 를 받으면
+모델을 `PeftModel` 로 감싸고 `AdapterRuntime` 을 통해 호출하는데, 그 `AdapterRuntime` 은
+요청마다 `disable_adapter()` / `set_adapter()` 로 어댑터를 켜고 끕니다. 즉 베이스를 따로
+올릴 이유가 없습니다. 그래서 oneload 는 모델을 한 번 올리고 어댑터를 한 번 붙인 뒤,
+케이스마다 '어댑터 없이(lora=None)'와 '어댑터 적용(lora="generation")'을 번갈아 부릅니다.
+결과 JSON(`adapters` 포함)과 콘솔 비교표는 기본 09 와 같은 형식입니다.
+
 입력 파일
 ---------
 inputs/lora/generate/*.json  ← inputs/generate/*.json 과 같은 형식(content 배열).
@@ -32,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import wepm_common as common  # noqa: E402
 import wepm_host  # noqa: E402
 import wepm_lora  # noqa: E402
+import wepm_oneload  # noqa: E402
 from wepm_common import (  # noqa: E402
     BUILD_DIR, INPUTS_DIR, RAW_DIR, ROOT, VENDOR_IMAGES, VENV_PY, Step,
     human_secs, require_checkpoint, require_vendor,
@@ -109,6 +119,8 @@ def main() -> int:
     parser.add_argument("--all", action="store_true", help="모든 케이스 실행(기본: 1개)")
     parser.add_argument("--max-new-tokens", type=int, default=48)
     parser.add_argument("--lora", help="어댑터 폴더 직접 지정(config.bat 값 무시)")
+    parser.add_argument("--oneload", action="store_true",
+                        help="모델 1회 + 어댑터 1회로 비교(09_lora_generate_oneload.bat)")
     args = parser.parse_args()
 
     step = Step("09-lora-generate", "어댑터 적용 — 같은 입력, 어댑터 없이/있게")
@@ -160,9 +172,30 @@ def main() -> int:
             return 1
     elif not args.all:
         templates = templates[:1]
-    step.kv("케이스", f"{len(templates)}개 (케이스마다 모델을 두 번 올립니다)")
+    step.kv("케이스", f"{len(templates)}개 " +
+            ("(모델 1회 + 어댑터 1회 로딩으로 모두 처리)" if args.oneload
+             else "(케이스마다 모델을 두 번 올립니다)"))
 
     min_free = wepm_host.resolve_min_free_gib(None)
+
+    # ------------------------------------------------------------------
+    # --oneload: 모델을 한 번 올리고, 어댑터도 한 번만 붙입니다.
+    # 그 뒤 케이스마다 어댑터 없이/있게를 번갈아 부릅니다(공식 AdapterRuntime 의 토글).
+    # ------------------------------------------------------------------
+    engine = None
+    if args.oneload:
+        engine = wepm_oneload.OneLoadEngine(ckpt, min_free_gib=min_free, step=step)
+        code = engine.load_with_report()
+        if code != 0:
+            step.add_case(name="load", status="fail")
+            step.finish("fail", mode="oneload")
+            return code
+        if engine.load_adapter_with_report(adapter) != 0:
+            engine.close()
+            step.add_case(name="adapter", status="fail")
+            step.finish("fail", mode="oneload")
+            return 1
+
     failures = 0
     first_pair = None
 
@@ -179,26 +212,31 @@ def main() -> int:
             step.say(f"  입력: {' / '.join(echo)}")
 
         results = {}
+        content = wepm_oneload.content_of(request)
         for label, lora_arg in (("base", None), ("adapter", adapter)):
             out_json = RAW_DIR / f"09-lora-{template.stem}-{label}-{step.stamp}.json"
             if out_json.exists():                 # 공식 CLI 는 기존 파일을 덮지 않습니다
                 out_json.unlink()
-            argv = [str(VENV_PY), str(ROOT / "scripts" / "wepm_runner.py"),
-                    "--model", str(ckpt), "--task", "generate",
-                    "--content-json", str(request),
-                    "--max-new-tokens", str(args.max_new_tokens),
-                    "--output", str(out_json)]
-            if lora_arg is not None:
-                argv += ["--lora", str(lora_arg)]
-            if min_free is not None:
-                argv += ["--min-free-gib", str(min_free)]
-
             name = "어댑터 없이" if label == "base" else "어댑터 적용"
             sampler = common.ResourceSampler()
             sampler.watch()
             started = time.monotonic()
-            code = step.run(argv, label=f"공식 infer.py --task generate ({name})",
-                            sampler=sampler)
+            if engine is not None:
+                code = engine.generate_case(
+                    content, out_json, args.max_new_tokens, step=step, adapter=lora_arg,
+                    label=f"공식 런타임 generate ({name}, 모델 재사용)")
+            else:
+                argv = [str(VENV_PY), str(ROOT / "scripts" / "wepm_runner.py"),
+                        "--model", str(ckpt), "--task", "generate",
+                        "--content-json", str(request),
+                        "--max-new-tokens", str(args.max_new_tokens),
+                        "--output", str(out_json)]
+                if lora_arg is not None:
+                    argv += ["--lora", str(lora_arg)]
+                if min_free is not None:
+                    argv += ["--min-free-gib", str(min_free)]
+                code = step.run(argv, label=f"공식 infer.py --task generate ({name})",
+                                sampler=sampler)
             elapsed = time.monotonic() - started
             sampler.stop()
             if code != 0 or not out_json.is_file():
@@ -247,13 +285,20 @@ def main() -> int:
         step.add_case(name=f"{template.stem}-compare", status="ok",
                       same=same, similarity=similarity)
 
+    if engine is not None:      # 한 번 올린 모델을 내려 VRAM 을 돌려줍니다(공식 CLI 의 finally).
+        engine.close()
+    extra = ({"mode": "oneload", "load_seconds": round(engine.load_seconds, 1)}
+             if engine is not None else {})
+
     step.say("")
     step.say("=" * 68)
     if failures:
         step.say(f"  {failures}개 실행이 실패했습니다. 위 로그와 logs\\ 를 확인하세요.")
-        step.finish("fail")
+        step.finish("fail", **extra)
         return 1
-    step.say("  ✓ 어댑터를 켠 실행이 공식 CLI 로 정상 완료됐습니다.")
+    step.say("  ✓ 어댑터를 켠 실행이 "
+             + ("공식 런타임으로" if engine else "공식 CLI 로")
+             + " 정상 완료됐습니다.")
     step.say("    (출력이 그대로여도 정상입니다: 스텝이 아주 적어 품질 변화를 기대하지 않습니다.)")
     step.say("=" * 68)
     step.finish(
@@ -262,6 +307,7 @@ def main() -> int:
         adapter_path=str(adapter),
         lora_rank=meta.get("rank"),
         comparison=first_pair,
+        **extra,
     )
     return 0
 

@@ -65,6 +65,9 @@ wepocketmodel/
 ├── 06_decision.bat         판단 3타입(choice/score/noul)
 ├── 08_lora_train.bat       LoRA 어댑터 학습(파이프라인 검증)
 ├── 09_lora_generate.bat    같은 입력을 어댑터 없이/있게 비교
+├── 04_generate_oneload.bat       04 를 모델 1회 로딩으로(같은 케이스)
+├── 06_decision_oneload.bat       06 을 모델 1회 로딩으로(같은 요청)
+├── 09_lora_generate_oneload.bat  09 를 모델 1회 + 어댑터 1회로
 ├── 99_report.bat           전체 결과를 CSV·MD 한 장으로 (항상 마지막)
 ├── _common.bat, _findpy.bat  (내부용 공통 준비)
 ├── inputs/                 실행할 요청 원본(JSON) — 여기를 고쳐서 실험
@@ -75,6 +78,7 @@ wepocketmodel/
 │   ├── wepm_common.py      설정·경로·로그·자원 측정(공통)
 │   ├── wepm_host.py        Windows 호환 패치 + 모델 로더 + 오류 안내
 │   ├── wepm_runner.py      공식 infer.py 를 그대로 실행하는 껍데기
+│   ├── wepm_oneload.py     모델을 한 번만 올려 여러 케이스를 돌리는 엔진(_oneload 용)
 │   ├── wepm_lora.py        LoRA 어댑터 경로·형식 검사(08/09 공통)
 │   ├── wepm_lora_train.py  단일 GPU LoRA 학습(공식 모델·손실 코드 사용)
 │   └── 00..09, 99_*.py     단계별 본체
@@ -132,6 +136,38 @@ wepocketmodel/
 08_lora_train.bat --lora-rank 16           rem 공식 기본 rank
 09_lora_generate.bat --all                 rem 비교 케이스 전부
 ```
+
+### 모델을 한 번만 올리고 연속 실행 (`_oneload.bat`)
+
+기본 `.bat` 은 "공식 CLI 가 이 인자로 실제로 도는가"를 확인하려고 **케이스마다 공식 CLI 를
+새 프로세스로** 띄웁니다. 그래서 케이스 수만큼 모델을 다시 올립니다(4B 로딩 20초 안팎 =
+4케이스면 로딩에만 1~2분). 04·06·09 가 정상인 것을 이미 확인했고 **답만 빨리 보고 싶을 때**
+같은 일을 모델 1회 로딩으로 하는 파일을 따로 두었습니다. 원래 파일은 그대로 남습니다.
+
+| 파일 | 하는 일 | 모델 로딩 |
+|---|---|---|
+| `04_generate_oneload.bat` | 04 와 같은 케이스 연속 생성 | **1회** |
+| `06_decision_oneload.bat` | 06 과 같은 3타입 연속 판단 | **1회** |
+| `09_lora_generate_oneload.bat` | 09 와 같은 어댑터 없이/있게 비교 | **1회 + 어댑터 1회** |
+
+```bat
+04_generate_oneload.bat --only interleaved
+06_decision_oneload.bat --only noul
+09_lora_generate_oneload.bat --all
+```
+
+- 하는 일·결과 JSON 구조(`results/raw`)·단계 요약(`results/steps`)·로그(`logs`)는 기본
+  `.bat` 과 같습니다. 그래서 `99_report.bat` 은 어느 방식으로 돌렸든 최신 기록을 그대로
+  씁니다(단계 기록에 `mode: "oneload"` 가 남아 구분은 됩니다).
+- 공식 저장소는 여기서도 고치지 않습니다. 같은 런타임(`runtime.UniModelTransformers`)을
+  프로세스 안에서 한 번 올리고 `model.generate()` / `model.decide()` 를 반복합니다.
+- `05_embed.bat` 은 원래부터 모델을 한 번만 올리고 15회 임베딩을 하므로
+  `_oneload` 판이 필요 없습니다(그래서 파일이 없습니다).
+- `09` 가 1회 로딩으로 되는 이유: 공식 `infer.py --lora` 는 모델을 `PeftModel` 로 감싸
+  `AdapterRuntime` 으로 호출하고, 그 `AdapterRuntime` 이 요청마다 `disable_adapter()` /
+  `set_adapter()` 로 어댑터를 켜고 끕니다. 즉 베이스를 따로 올릴 이유가 없습니다.
+  (기본 09 는 케이스마다 2회씩 올립니다.)
+- 공식 CLI 와의 동작 비교·검증이 목적이라면 기본 `.bat` 쪽을 먼저 통과시키세요.
 
 ---
 

@@ -13,6 +13,13 @@
 우리가 감쌀 이유가 없으므로 케이스마다 공식 CLI 를 새 프로세스로 띄웁니다.
 (케이스마다 모델을 다시 올립니다. 4B 는 한 번에 20초 안팎이라 4케이스면 1~2분입니다.)
 
+`--oneload` (04_generate_oneload.bat)
+-------------------------------------
+같은 케이스를 **모델 1회 로딩**으로 연속 실행합니다. 공식 CLI 대신 같은 런타임
+(`runtime.UniModelTransformers`)을 프로세스 안에서 한 번 올리고 `model.generate()` 를
+반복합니다(공식 infer.py `--task generate` 와 같은 호출·같은 결과 구조).
+기본 동작(케이스마다 공식 CLI)은 이 플래그를 주지 않으면 그대로입니다.
+
 문맥 길이는 건드리지 않습니다. 공식 GPU CLI 에는 문맥 길이 인자가 아예 없고,
 문맥은 "입력(프롬프트+이미지)" 으로만 결정됩니다. `--max-new-tokens` 는 출력 길이
 상한(최대 512)입니다. 짧은 데모이므로 기본값 그대로 씁니다.
@@ -35,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import wepm_common as common  # noqa: E402
 import wepm_host  # noqa: E402
+import wepm_oneload  # noqa: E402
 from wepm_common import (  # noqa: E402
     BUILD_DIR, INPUTS_DIR, RAW_DIR, ROOT, VENDOR_IMAGES, VENV_PY, Step,
     human_secs, require_checkpoint, require_vendor,
@@ -113,6 +121,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="생성 태스크 확인(공식 CLI)")
     parser.add_argument("--only", help="케이스 이름 일부(예: interleaved)만 실행")
     parser.add_argument("--max-new-tokens", type=int, default=64)
+    parser.add_argument("--oneload", action="store_true",
+                        help="모델을 한 번만 올리고 모든 케이스를 연속 실행(04_generate_oneload.bat)")
     args = parser.parse_args()
 
     step = Step("04-generate", "생성(generation) — 텍스트/이미지/혼합 입력")
@@ -140,6 +150,19 @@ def main() -> int:
     if min_free is not None:
         step.kv("min-free-gib", min_free)
 
+    # ------------------------------------------------------------------
+    # --oneload: 모델을 한 번만 올리고 아래 케이스를 모두 그 모델로 돌립니다.
+    # (플래그가 없으면 지금까지처럼 케이스마다 공식 CLI 를 새 프로세스로 띄웁니다.)
+    # ------------------------------------------------------------------
+    engine = None
+    if args.oneload:
+        engine = wepm_oneload.OneLoadEngine(ckpt, min_free_gib=min_free, step=step)
+        code = engine.load_with_report()
+        if code != 0:
+            step.add_case(name="load", status="fail")
+            step.finish("fail", mode="oneload")
+            return code
+
     failures = 0
     for template in templates:
         title = CASE_TITLES.get(template.stem, template.stem)
@@ -157,15 +180,20 @@ def main() -> int:
 
         sampler = common.ResourceSampler()
         sampler.watch()
-        argv = [str(VENV_PY), str(ROOT / "scripts" / "wepm_runner.py"),
-                "--model", str(ckpt), "--task", "generate",
-                "--content-json", str(request),
-                "--max-new-tokens", str(args.max_new_tokens),
-                "--output", str(out_json)]
-        if min_free is not None:
-            argv += ["--min-free-gib", str(min_free)]
         started = time.monotonic()
-        code = step.run(argv, label="공식 infer.py --task generate", sampler=sampler)
+        if engine is not None:
+            code = engine.generate_case(
+                wepm_oneload.content_of(request), out_json, args.max_new_tokens,
+                step=step, label="공식 런타임 generate (모델 재사용)")
+        else:
+            argv = [str(VENV_PY), str(ROOT / "scripts" / "wepm_runner.py"),
+                    "--model", str(ckpt), "--task", "generate",
+                    "--content-json", str(request),
+                    "--max-new-tokens", str(args.max_new_tokens),
+                    "--output", str(out_json)]
+            if min_free is not None:
+                argv += ["--min-free-gib", str(min_free)]
+            code = step.run(argv, label="공식 infer.py --task generate", sampler=sampler)
         elapsed = time.monotonic() - started
         sampler.stop()
 
@@ -193,6 +221,9 @@ def main() -> int:
                       tokens=info["tokens"], text=info["text"][:500],
                       peak_vram_gib=round(sampler.peak_gpu_mib / 1024, 2) or None)
 
+    if engine is not None:      # 한 번 올린 모델을 내려 VRAM 을 돌려줍니다(공식 CLI 의 finally).
+        engine.close()
+
     step.say("")
     step.say("=" * 68)
     if failures:
@@ -201,7 +232,9 @@ def main() -> int:
     else:
         step.say(f"  ✓ {len(templates)}개 케이스 모두 성공.")
     step.say("=" * 68)
-    step.finish("ok" if not failures else "fail")
+    extra = ({"mode": "oneload", "load_seconds": round(engine.load_seconds, 1)}
+             if engine is not None else {})
+    step.finish("ok" if not failures else "fail", **extra)
     return 0 if not failures else 1
 
 
