@@ -164,6 +164,9 @@ class OneLoadEngine:
         """모델을 한 번 올립니다. 실패는 예외로 올려 보냅니다(한국어 안내는 호출부)."""
         if self.model is not None:
             return self.load_seconds
+        # 공식 infer.py 는 부르지 않지만, 모델 쪽 코드가 signal/alarm 을 만질 때를 대비해
+        # wepm_runner 와 같은 Windows 패치를 걸어 둡니다(리눅스·macOS 에서는 아무 일도 하지 않음).
+        wepm_host.patch_signal_for_windows()
         # 03/05 단계와 같은 방식: 실행 전체에 한 번 시간 제한을 겁니다.
         # (모델을 한 번만 올리므로 요청마다 새로 걸 필요가 없습니다.)
         self._watchdog = wepm_host.start_watchdog()
