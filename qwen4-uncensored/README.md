@@ -1,7 +1,7 @@
 # Qwen4-35B-A3B UNCENSORED (IQ2_XXS) 설치 · 실행
 
 `dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF` 의 **2비트 단일 파일**을 내 PC에서 돌리는 가이드입니다.
-기준: RTX 3060 Ti 12GB VRAM · RAM 16GB · Windows · 작업 드라이브 D. 목표는 **128K 컨텍스트 + 웹 UI**.
+기준: RTX 3060 Ti 12GB VRAM · RAM 16GB · Windows · llama.cpp는 `E:\Programs\llama.cpp`, 모델·작업 드라이브 D. 목표는 **128K 컨텍스트 + 웹 UI**.
 
 - 저장소: <https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF>
 - 받을 파일: `Qwen4-35B-A3B-IQ2_XXS.gguf` (단일 파일, **22.4GB**)
@@ -28,10 +28,11 @@
 ## 2. 준비물
 
 1. **llama.cpp** — <https://github.com/ggml-org/llama.cpp/releases> 에서 최신 Windows **CUDA** zip
-   (`llama-b12xxx-bin-win-cuda-12.4-x64.zip`)을 받아 `D:\llama.cpp\` 에 풉니다.
-   `llama-server.exe` 가 `D:\llama.cpp\` 바로 아래에 오면 됩니다.
+   (`llama-b12xxx-bin-win-cuda-12.4-x64.zip`)을 받아 `E:\Programs\llama.cpp\` 에 풉니다(이 PC의 실제 위치).
+   `llama-server.exe` 가 `E:\Programs\llama.cpp\` 바로 아래에 오면 됩니다.
+   `E:\llama.cpp\` 나 `D:\llama.cpp\` 에 풀어도 배치 파일이 찾습니다.
    ```
-   D:\llama.cpp\llama-server.exe --version
+   E:\Programs\llama.cpp\llama-server.exe --version
    ```
 2. **hf CLI** (Hugging Face 다운로드 명령)
    ```
@@ -65,7 +66,7 @@ D:\models\qwen4-uncensored\
 `qwen4-uncensored-run.bat` 을 모델 폴더(`D:\models\qwen4-uncensored\`)에 넣고 더블클릭하거나,
 이 저장소 폴더에서 그냥 실행해도 됩니다. 배치 파일은 아래 순서로 파일을 찾습니다.
 
-- `llama-server.exe`: `E:\llama.cpp\` → `D:\llama.cpp\` → `PATH`
+- `llama-server.exe`: `E:\Programs\llama.cpp\` → `E:\llama.cpp\` → `D:\llama.cpp\` → `PATH`
 - 모델: bat 파일 옆 → `D:\models\qwen4-uncensored\` → `E:\models\qwen4-uncensored\` → bat 파일 아래 하위 폴더
 
 경로가 다르면 bat 안의 `LLAMA=` / `MODEL=` 부분만 고치면 됩니다.

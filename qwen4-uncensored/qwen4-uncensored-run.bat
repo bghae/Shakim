@@ -3,10 +3,11 @@ setlocal EnableExtensions
 title Qwen4-35B-A3B UNCENSORED (IQ2_XXS) - 128K
 
 rem ------------------------------------------------------------------
-rem  1) llama-server.exe : E:\llama.cpp  ->  D:\llama.cpp  ->  PATH
+rem  1) llama-server.exe : E:\Programs\llama.cpp  ->  E:\llama.cpp  ->  D:\llama.cpp  ->  PATH
 rem ------------------------------------------------------------------
 set "LLAMA="
-if exist "E:\llama.cpp\llama-server.exe" set "LLAMA=E:\llama.cpp\llama-server.exe"
+if exist "E:\Programs\llama.cpp\llama-server.exe" set "LLAMA=E:\Programs\llama.cpp\llama-server.exe"
+if not defined LLAMA if exist "E:\llama.cpp\llama-server.exe" set "LLAMA=E:\llama.cpp\llama-server.exe"
 if not defined LLAMA if exist "D:\llama.cpp\llama-server.exe" set "LLAMA=D:\llama.cpp\llama-server.exe"
 if not defined LLAMA (
   where llama-server.exe >nul 2>&1
@@ -29,8 +30,8 @@ if not defined MODEL (
 
 if not defined LLAMA (
   echo [ERROR] llama-server.exe not found.
-  echo         Install llama.cpp build after 2026-12-03 into E:\llama.cpp or D:\llama.cpp,
-  echo         or edit the LLAMA= lines in this bat file.
+  echo         Install llama.cpp build after 2026-12-03 into E:\Programs\llama.cpp,
+  echo         or E:\llama.cpp / D:\llama.cpp - or edit the LLAMA= lines in this bat file.
   pause
   exit /b 1
 )
