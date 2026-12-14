@@ -34,6 +34,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -370,19 +371,57 @@ def list_checkpoints(api_url: str) -> list[str]:
     return names
 
 
+# Forge /sdapi/v1/sd-models 의 title 은 파일명 뒤에 ' [6a35a78557]' 같은 모델 해시를 붙여 줍니다.
+# 비교할 때는 이 꼬리를 떼어 내야 같은 파일로 알아봅니다.
+_TITLE_HASH_RE = re.compile(r"\s*\[[0-9a-fA-F]+\]$")
+
+
+def checkpoint_basename(text: str) -> str:
+    """
+    Forge title 이나 --checkpoint 로 받은 값을 '파일명'만 남긴 모양으로 바꿉니다.
+      'sdxl/RealVisXL_V5.0_fp16.safetensors [6a35a78557]'  ->  'RealVisXL_V5.0_fp16.safetensors'
+      'flux\\flux1-dev-bnb-nf4-v2.safetensors [fef37763b8]' ->  'flux1-dev-bnb-nf4-v2.safetensors'
+    """
+    cleaned = _TITLE_HASH_RE.sub("", (text or "").strip()).strip()
+    return Path(cleaned.replace("\\", "/")).name
+
+
 def resolve_checkpoint(api_url: str, wanted: str) -> str:
     """
     지정한 체크포인트가 실제로 있는지 확인합니다.
     목록을 못 가져오면(구버전 등) 그냥 넘어가고, 없으면 있는 목록을 보여 줍니다.
+
+    title 뒤에 붙는 모델 해시([6a35a78557] 등)를 떼고 파일명으로 비교하며,
+      1) 파일명이 똑같은 것 -> 2) 대소문자만 다른 것 -> 3) wanted 가 title 파일명에 들어 있는 것
+    순서로 찾습니다. 돌려주는 값은 Forge 에 그대로 넘길 원본 title 입니다.
+    (override_settings.sd_model_checkpoint 는 이 title 을 그대로 받습니다)
     """
     available = list_checkpoints(api_url)
     if not available:
         print(f"[안내] 체크포인트 목록을 가져오지 못했습니다. '{wanted}' 로 그대로 진행합니다.")
         return wanted
 
-    for name in available:
-        if Path(name.replace("\\", "/")).name == Path(wanted).name:
-            return name
+    wanted_name = checkpoint_basename(wanted)
+
+    if wanted_name:
+        # 1) 파일명이 정확히 같은 것
+        for name in available:
+            if checkpoint_basename(name) == wanted_name:
+                return name
+
+        wanted_lower = wanted_name.lower()
+
+        # 2) 대소문자만 다른 것
+        for name in available:
+            if checkpoint_basename(name).lower() == wanted_lower:
+                return name
+
+        # 3) 부분 일치 (확장자를 빼고 적었거나 파일명 일부만 적었을 때)
+        partial = [item for item in available if wanted_lower in checkpoint_basename(item).lower()]
+        if partial:
+            if len(partial) > 1:
+                print(f"[안내] '{wanted}' 와 비슷한 체크포인트가 {len(partial)}개라 첫 번째를 씁니다.")
+            return partial[0]
 
     listing = "\n".join(f"  - {name}" for name in available[:20])
     raise ForgeError(
