@@ -26,12 +26,12 @@ if not defined PY (
 if not defined PY goto no_python
 
 for /f "delims=" %%V in ('%PY% -c "import sys;print(sys.version.split()[0])" 2^>nul') do set "PYVER=%%V"
-echo [1/3] Python %PYVER% 확인
+echo [준비] Python %PYVER% 확인
 
 rem ------------------------------------------------------------
 rem  2) 가상환경(.venv)과 패키지 준비 - uv가 있으면 uv로
 rem ------------------------------------------------------------
-echo [2/3] 가상환경과 패키지 확인
+echo [준비] 가상환경과 패키지 확인
 if exist ".venv\Scripts\python.exe" goto deps_ready
 
 where uv >nul 2>&1
@@ -90,7 +90,7 @@ rem    예) run_translate_test.bat --dry-run
 rem        run_translate_test.bat "비 오는 골목의 고양이" --steps 24
 rem ------------------------------------------------------------
 echo.
-echo [3/3] translate_and_generate.py 실행 (모델 유형: %MT%)
+echo [실행] translate_and_generate.py (모델 유형: %MT%)
 echo.
 ".venv\Scripts\python.exe" translate_and_generate.py --model-type %MT% %*
 set "RC=%ERRORLEVEL%"

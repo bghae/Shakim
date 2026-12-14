@@ -43,6 +43,8 @@ Forge는 AUTOMATIC1111 WebUI를 기반으로 **메모리 관리와 속도**를 �
 - 생성할 때 브라우저 탭·게임·영상 편집 프로그램은 닫기
 - Forge의 `GPU Weight`를 **기본값에서 시작해 낮춰 가며** 조정 (저자도 *"GPU Weight를 너무 높이지 마세요. 99%의 문제가 이것으로 풀립니다"*라고 적었습니다)
 
+Forge를 처음 켜면 콘솔에 이 PC의 GPU와 VRAM이 찍힙니다. **거기 숫자를 한 번 확인해 두세요.** 같은 이름의 카드에도 VRAM이 다른 판이 있어서, 8GB로 잡히다면 1024×1024 대신 896×1152나 768×1024부터 시작하고 `GPU Weight`를 더 낮추는 편이 낫습니다.
+
 ### 0-3. 디스크 여유
 
 | 항목 | 크기 |
@@ -55,7 +57,7 @@ Forge는 AUTOMATIC1111 WebUI를 기반으로 **메모리 관리와 속도**를 �
 
 **D 드라이브에 20~30GB 여유**를 두고 시작하세요. Flux까지 받으면 20GB 안팎이 모델로 나갑니다.
 
-모델을 E 드라이브에 두고 싶다면 `--ckpt-dir` 를 쓰는 방법이 있습니다(4장 참고). 다만 **GGUF처럼 VAE·텍스트 인코더를 따로 넣는 구성은 기본 폴더(`webui\models\...`)에 두는 편이 안전합니다.** `--vae-dir` 를 지정하면 `text_encoder` 폴더를 못 찾는 사례가 Forge discussions에 보고되어 있습니다.
+모델을 E 드라이브에 두고 싶다면 `--ckpt-dir` 를 쓰는 방법이 있습니다(4장 참고). 다만 **GGUF처럼 VAE·텍스트 인코더를 따로 넣는 구성은 기본 폴더(`webui\models\...`)에 두는 편이 안전합니다.** `--vae-dir` 를 지정한 뒤 `text_encoder` 폴더를 못 찾는 사례가 Forge discussions에 보고되어 있습니다. 굳이 옮기려면 `--vae-dir` 와 `--text-encoder-dir` 를 **함께** 지정하세요.
 
 ---
 
@@ -260,7 +262,7 @@ set COMMANDLINE_ARGS=--api --ckpt-dir E:\models\stable-diffusion
 
 ## 5. 5단계 — 한글 → 영문 자동 번역 + 자동 생성
 
-여기서부터는 이 폴더의 파일 세 개를 씁니다.
+여기서부터는 이 폴더의 파일들을 씁니다.
 
 | 파일 | 하는 일 |
 | --- | --- |
@@ -295,10 +297,10 @@ NVIDIA_API_KEY=nvapi-발급받은키
 `run_translate_test.bat` 더블클릭 → 순서대로 진행됩니다.
 
 ```
-[1/3] Python 확인
-[2/3] 가상환경과 패키지 확인      (.venv 를 만들고 requirements.txt 설치, uv가 있으면 uv로)
+[준비] Python 확인
+[준비] 가상환경과 패키지 확인      (.venv 를 만들고 requirements.txt 설치, uv가 있으면 uv로)
       어떤 모델에 맞춰 번역할까요?  1) Flux.1 NF4  2) SDXL
-[3/3] translate_and_generate.py 실행
+[실행] translate_and_generate.py (모델 유형: flux)
 ```
 
 그다음 화면에서 이렇게 물어봅니다.
@@ -337,7 +339,7 @@ outputs\20261215-041122_flux.json       <- 한글 원문, 영문 프롬프트, �
 
 - 두 경우 모두 **"한국어에 없는 내용은 지어내지 말 것"** 을 규칙에 넣었습니다. 원치 않는 요소가 붙는 걸 줄이기 위해서입니다.
 - `temperature` 는 0.3으로 낮게 두어, 같은 한글 설명에 비슷한 결과가 나오게 했습니다.
-- 모델이 붙인 코드블록(```), 따옴표, "English prompt:" 같은 머리말은 스크립트가 걷어 냅니다.
+- 모델이 붙인 코드블록 기호, 따옴표, "English prompt:" 같은 머리말은 스크립트가 걷어 냅니다.
 - SDXL의 Negative prompt는 번역하지 않고 **고정 문구**를 씁니다(모델 하나당 한 번만 번역하면 되니까요).
 
 ### 5-4. 명령줄 옵션
