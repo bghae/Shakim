@@ -6,6 +6,7 @@
 | 가이드 | 무엇을 다루나 | 기준 환경 | 시작하기 |
 |---|---|---|---|
 | [`qwen4-strata-magnitude/`](qwen4-strata-magnitude/) | 같은 Qwen4-35B-A3B를 llama.cpp 대신 **Strata · Magnitude** 두 엔진으로 돌려 보기 | RTX 3060 Ti 12GB VRAM · RAM 16GB, 포트 8095 / 10100 | [`README.md`](qwen4-strata-magnitude/README.md) → `01_install_strata.bat` → … → `06_magnitude_register_local_gguf.bat` |
+| [`webui-forge-local/`](webui-forge-local/) | 로컬 이미지 생성 툴 **WebUI Forge** 설치·모델 준비·`--api` 켜기와, 한글 프롬프트를 NIM/Gemini로 영문 번역해 자동 생성하는 테스트 스크립트 | RTX 3060 Ti 12GB VRAM · RAM 16GB, 포트 7860 | [`README.md`](webui-forge-local/README.md) → `run_translate_test.bat` |
 
 ## 폴더 규칙
 
