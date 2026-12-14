@@ -1,7 +1,7 @@
 # WebUI Forge로 로컬 이미지 생성 — 설치부터 한글 프롬프트 자동 번역까지
 
 기준 PC: **RTX 3060 Ti 12GB VRAM · RAM 16GB · Windows 10/11**
-경로 규칙: **프로그램은 `E:\programs`, 모델은 `E:\model\<엔진 또는 세부모델명>`** — 이 PC에서는 Forge를 `E:\programs\webui_forge` 에, SDXL은 `E:\model\sdxl`, Flux는 `E:\model\flux` 에 둡니다.
+경로 규칙: **프로그램은 `E:\programs`, 모델은 `E:\models\<엔진 또는 세부모델명>`** — 이 PC에서는 Forge를 `E:\programs\webui_forge` 에, SDXL은 `E:\models\sdxl`, Flux는 `E:\models\flux` 에 둡니다.
 목표: **WebUI Forge**를 설치해 SDXL과 Flux.1을 이 PC에서 돌려 보고, 마지막에는 **한글 프롬프트를 NVIDIA NIM 또는 Gemini로 영문으로 번역해 자동 생성**하는 것까지 확인합니다.
 
 작성 기준일: 2026-12-15.
@@ -56,13 +56,13 @@ Forge를 처음 켜면 콘솔에 이 PC의 GPU와 VRAM이 찍힙니다. **거기
 | Flux NF4 체크포인트 1종 | **12.04GB** |
 | Flux GGUF 세트(본체 Q4 + T5 + CLIP + VAE) | 10GB 안팎 |
 
-이 PC는 프로그램과 모델을 모두 E 드라이브에 둡니다(프로그램 `E:\programs`, 모델 `E:\model\<엔진>`). **E 드라이브에 20~30GB 여유**를 두고 시작하세요. Flux까지 받으면 20GB 안팎이 모델로 나갑니다.
+이 PC는 프로그램과 모델을 모두 E 드라이브에 둡니다(프로그램 `E:\programs`, 모델 `E:\models\<엔진>`). **E 드라이브에 20~30GB 여유**를 두고 시작하세요. Flux까지 받으면 20GB 안팎이 모델로 나갑니다.
 
-Forge는 모델 폴더를 설치 폴더 안(`E:\programs\webui_forge\webui\models\...`)에 만들어 둡니다. 모델을 `E:\model\<엔진>` 에 모아 두려면 `webui-user.bat` 에 경로 인자를 넣습니다. 어떤 인자가 실제로 먹는지, 무엇이 안 되는지는 Forge 소스로 확인해 **2-6** 에 정리했습니다. 요점은 세 가지입니다.
+Forge는 모델 폴더를 설치 폴더 안(`E:\programs\webui_forge\webui\models\...`)에 만들어 둡니다. 모델을 `E:\models\<엔진>` 에 모아 두려면 `webui-user.bat` 에 경로 인자를 넣습니다. 어떤 인자가 실제로 먹는지, 무엇이 안 되는지는 Forge 소스로 확인해 **2-6** 에 정리했습니다. 요점은 세 가지입니다.
 
-- 체크포인트는 `--ckpt-dir` 하나로 `E:\model` 전체를 가리키면 됩니다. 하위 폴더(`E:\model\sdxl`, `E:\model\flux`)까지 **재귀 탐색**합니다.
+- 체크포인트는 `--ckpt-dir` 하나로 `E:\models` 전체를 가리키면 됩니다. 하위 폴더(`E:\models\sdxl`, `E:\models\flux`)까지 **재귀 탐색**합니다.
 - VAE·텍스트 인코더는 **VAE / Text Encoder 드롭다운**에 `--ckpt-dir` 로 잡히지 않습니다. `--vae-dir`·`--text-encoder-dir` 로 따로 가리킵니다.
-- 세 인자 모두 **폴더 하나**만 받습니다. 엔진이 둘 이상이면 부모(`E:\model`)를 주고 **하위 폴더로 엔진을 나누는** 방식이 됩니다.
+- 세 인자 모두 **폴더 하나**만 받습니다. 엔진이 둘 이상이면 부모(`E:\models`)를 주고 **하위 폴더로 엔진을 나누는** 방식이 됩니다.
 
 ---
 
@@ -132,14 +132,14 @@ webui_forge\
 
 ### 2-1. 어디에 넣나
 
-모델은 `E:\model\<엔진 또는 세부모델명>` 에 모읍니다. Forge가 그 폴더를 읽게 하는 설정은 **2-6** 에 있습니다.
+모델은 `E:\models\<엔진 또는 세부모델명>` 에 모읍니다. Forge가 그 폴더를 읽게 하는 설정은 **2-6** 에 있습니다.
 
 | 역할 | 넣을 폴더 (이 PC 기준) | UI에서 고르는 곳 |
 | --- | --- | --- |
-| SDXL 체크포인트 | `E:\model\sdxl\` | 최상단 Checkpoint |
-| Flux 체크포인트 | `E:\model\flux\` | 최상단 Checkpoint |
-| VAE (GGUF 구성일 때) | `E:\model\flux\vae\` | VAE / Text Encoder |
-| 텍스트 인코더 CLIP-L·T5 (GGUF 구성일 때) | `E:\model\flux\text_encoder\` | VAE / Text Encoder |
+| SDXL 체크포인트 | `E:\models\sdxl\` | 최상단 Checkpoint |
+| Flux 체크포인트 | `E:\models\flux\` | 최상단 Checkpoint |
+| VAE (GGUF 구성일 때) | `E:\models\flux\vae\` | VAE / Text Encoder |
+| 텍스트 인코더 CLIP-L·T5 (GGUF 구성일 때) | `E:\models\flux\text_encoder\` | VAE / Text Encoder |
 
 2-6 설정을 넣지 않았다면 Forge가 원래 쓰는 설치 폴더 안 경로에 넣으면 됩니다.
 
@@ -159,7 +159,7 @@ webui_forge\
 | `RealVisXL_V5.0_fp16.safetensors` | 6.94GB | https://huggingface.co/SG161222/RealVisXL_V5.0 |
 
 - **`fp16` 을 받으세요.** 같은 저장소의 `RealVisXL_V5.0_fp32.safetensors` 는 13.88GB인데, 12GB 카드에서는 의미 없이 무겁기만 합니다.
-- 넣을 곳: `E:\model\sdxl\` (2-6 설정을 넣지 않았다면 `webui\models\Stable-diffusion\`)
+- 넣을 곳: `E:\models\sdxl\` (2-6 설정을 넣지 않았다면 `webui\models\Stable-diffusion\`)
 - VAE·텍스트 인코더는 **비워 둡니다.** SDXL 체크포인트 안에 다 들어 있습니다.
 - 다른 SDXL 체크포인트를 이미 갖고 계시면 그것을 써도 됩니다. 이 가이드의 기본값만 파일명이 다르니, 5장에서 `--checkpoint` 로 실제 파일명을 넘기면 됩니다.
 
@@ -170,7 +170,7 @@ webui_forge\
 | `flux1-dev-bnb-nf4-v2.safetensors` | 12.04GB | https://huggingface.co/lllyasviel/flux1-dev-bnb-nf4 |
 
 - Forge 저자가 **"권장"** 으로 표시한 완전한 체크포인트입니다. 저자 안내대로 **이 파일 하나만 받으면 됩니다.** VAE·텍스트 인코더를 따로 넣지 말고 그대로 비워 두세요.
-- 넣을 곳: `E:\model\flux\` (2-6 설정을 넣지 않았다면 `webui\models\Stable-diffusion\`)
+- 넣을 곳: `E:\models\flux\` (2-6 설정을 넣지 않았다면 `webui\models\Stable-diffusion\`)
 - 같은 저장소의 `flux1-dev-bnb-nf4.safetensors`(11.49GB)는 이전 버전입니다. v2를 받으세요.
 - **주의(저자 경고):** FP8 체크포인트에 NF4 옵션을 걸면 안 됩니다. 겉으로는 이미지가 나오지만, FP16으로 풀었다가 다시 NF4로 압축하느라 1분 넘게 버리고 화질도 나빠집니다. NF4 파일에는 `Automatic`(기본값)을 그대로 두세요.
 
@@ -180,10 +180,10 @@ NF4가 안 되거나(구형 GPU) GGUF를 이미 갖고 있다면 이 경로를 �
 
 | 역할 | 예시 파일 | 넣을 곳 |
 | --- | --- | --- |
-| 디퓨전 본체 | `flux1-dev-Q4_0.gguf` (또는 `Q4_1`) | `E:\model\flux\` |
-| VAE | `ae.safetensors` | `E:\model\flux\vae\` |
-| CLIP-L | `clip_l.safetensors` | `E:\model\flux\text_encoder\` |
-| T5-XXL | `t5xxl_fp8_e4m3fn.safetensors` (16GB RAM이면 fp8 권장) | `E:\model\flux\text_encoder\` |
+| 디퓨전 본체 | `flux1-dev-Q4_0.gguf` (또는 `Q4_1`) | `E:\models\flux\` |
+| VAE | `ae.safetensors` | `E:\models\flux\vae\` |
+| CLIP-L | `clip_l.safetensors` | `E:\models\flux\text_encoder\` |
+| T5-XXL | `t5xxl_fp8_e4m3fn.safetensors` (16GB RAM이면 fp8 권장) | `E:\models\flux\text_encoder\` |
 
 2-6 설정을 넣지 않았다면 위 표의 넣을 곳은 각각 `webui\models\Stable-diffusion\`, `webui\models\VAE\`, `webui\models\text_encoder\` 입니다.
 
@@ -203,7 +203,7 @@ Forge 화면 위쪽의 **Generate 아래쪽 설정들**입니다. Flux를 처음
 | Offload Method | `Queue` → 익숙해지면 `Async` | `Async`가 30% 빠른 대신, 어긋나면 급격히 느려짐 |
 | 해상도 | 1024×1024 부터 | Flux 저자 예시는 896×1152. 이 PC에서는 1024×1024부터 확인 |
 
-### 2-6. `E:\model` 폴더를 Forge에 연결하기 (Forge 소스로 확인)
+### 2-6. `E:\models` 폴더를 Forge에 연결하기 (Forge 소스로 확인)
 
 Forge 저장소 `main` 브랜치 코드에서 확인한 것만 적었습니다(2026-12-15).
 
@@ -214,29 +214,29 @@ Forge 저장소 `main` 브랜치 코드에서 확인한 것만 적었습니다(2
 | `--text-encoder-dir` | `modules/cmd_args.py` | `modules_forge/main_entry.py` 의 `refresh_models()` | 폴더 **하나** |
 | `--models-dir` | `modules/paths_internal.py` | `models_path` 자체를 바꿈 | 폴더 하나 |
 
-- **`--ckpt-dir` 는 재귀 탐색입니다.** `modelloader.load_models()` 가 `shared.walk_files()` 를 부르고, 그 안은 `os.walk(path, followlinks=True)` 입니다. 그래서 `--ckpt-dir E:\model` 하나로 `E:\model\sdxl\*.safetensors` 와 `E:\model\flux\*.safetensors` 가 함께 잡힙니다.
+- **`--ckpt-dir` 는 재귀 탐색입니다.** `modelloader.load_models()` 가 `shared.walk_files()` 를 부르고, 그 안은 `os.walk(path, followlinks=True)` 입니다. 그래서 `--ckpt-dir E:\models` 하나로 `E:\models\sdxl\*.safetensors` 와 `E:\models\flux\*.safetensors` 가 함께 잡힙니다.
 - **기본 폴더도 같이 훑습니다.** `--ckpt-dir` 는 기본 폴더(`webui\models\Stable-diffusion`)를 대체하지 않고 **앞에 추가**합니다.
-- **UI에 뜨는 이름은 `--ckpt-dir` 기준 상대 경로입니다.** `sd_models.CheckpointInfo` 가 `abspath.replace(abs_ckpt_dir, '')` 로 이름을 만듭니다. 그래서 `E:\model\flux\flux1-dev-bnb-nf4-v2.safetensors` 는 목록에 `flux\flux1-dev-bnb-nf4-v2.safetensors` 로 보입니다. 스크립트의 `--checkpoint` 에는 지금처럼 **파일명만** 넘겨도 됩니다(경로가 붙은 이름의 부분 문자열로 찾습니다).
+- **UI에 뜨는 이름은 `--ckpt-dir` 기준 상대 경로입니다.** `sd_models.CheckpointInfo` 가 `abspath.replace(abs_ckpt_dir, '')` 로 이름을 만듭니다. 그래서 `E:\models\flux\flux1-dev-bnb-nf4-v2.safetensors` 는 목록에 `flux\flux1-dev-bnb-nf4-v2.safetensors` 로 보입니다. 스크립트의 `--checkpoint` 에는 지금처럼 **파일명만** 넘겨도 됩니다(경로가 붙은 이름의 부분 문자열로 찾습니다).
 - **VAE / Text Encoder 드롭다운은 `--ckpt-dir` 를 보지 않습니다.** `modules_forge/main_entry.py` 의 `refresh_models()` 가 `webui\models\VAE`, `webui\models\text_encoder`, 그리고 `--vae-dir`·`--text-encoder-dir` 로 준 폴더만 훑습니다. 그래서 VAE·텍스트 인코더는 인자를 따로 줘야 합니다.
 - **`--text-encoder-dir` 은 지금 Forge에서 실제로 동작합니다.** A1111 계보 문서에는 없는 인자라 "무시된다"는 이야기가 있지만, Forge `main` 의 `refresh_models()` 가 `shared.cmd_opts.text_encoder_dir` 를 직접 읽습니다.
 - **부작용 하나:** `--ckpt-dir` 는 확장자(`.ckpt`·`.safetensors`·`.gguf`)만 보고 훑기 때문에, 그 아래 둔 VAE·텍스트 인코더 파일도 **체크포인트 목록에 같이 뜹니다.** 아래처럼 하위 폴더로 나눠 두면 `flux\text_encoder\clip_l.safetensors` 처럼 폴더명이 앞에 붙어 헷갈리지 않습니다. VAE 파일 이름을 `ae.vae.safetensors` 로 두면 체크포인트 목록에서는 빠집니다(`ext_blacklist` 에 `.vae.safetensors` 가 있습니다).
-- `--models-dir` 로 `models_path` 자체를 `E:\model` 로 바꾸는 방법도 있지만, 그러면 Forge가 `E:\model\Stable-diffusion`·`E:\model\VAE` 처럼 **정해진 폴더 이름**을 요구합니다. 엔진별로 나누는 규칙과 맞지 않아 권하지 않습니다.
+- `--models-dir` 로 `models_path` 자체를 `E:\models` 로 바꾸는 방법도 있지만, 그러면 Forge가 `E:\models\Stable-diffusion`·`E:\models\VAE` 처럼 **정해진 폴더 이름**을 요구합니다. 엔진별로 나누는 규칙과 맞지 않아 권하지 않습니다.
 
 #### 권장 배치
 
 ```
 E:\programs\webui_forge\                                  Forge 설치(압축 푼 곳)
-E:\model\sdxl\RealVisXL_V5.0_fp16.safetensors
-E:\model\flux\flux1-dev-bnb-nf4-v2.safetensors
-E:\model\flux\vae\ae.safetensors                          (GGUF 구성일 때만)
-E:\model\flux\text_encoder\clip_l.safetensors              (GGUF 구성일 때만)
-E:\model\flux\text_encoder\t5xxl_fp8_e4m3fn.safetensors    (GGUF 구성일 때만)
+E:\models\sdxl\RealVisXL_V5.0_fp16.safetensors
+E:\models\flux\flux1-dev-bnb-nf4-v2.safetensors
+E:\models\flux\vae\ae.safetensors                          (GGUF 구성일 때만)
+E:\models\flux\text_encoder\clip_l.safetensors              (GGUF 구성일 때만)
+E:\models\flux\text_encoder\t5xxl_fp8_e4m3fn.safetensors    (GGUF 구성일 때만)
 ```
 
 #### `webui-user.bat` 에 넣을 줄
 
 ```bat
-set COMMANDLINE_ARGS=--api --ckpt-dir E:\model --vae-dir E:\model\flux\vae --text-encoder-dir E:\model\flux\text_encoder
+set COMMANDLINE_ARGS=--api --ckpt-dir E:\models --vae-dir E:\models\flux\vae --text-encoder-dir E:\models\flux\text_encoder
 ```
 
 - NF4 단일 파일과 SDXL만 쓸 거면 `--vae-dir`·`--text-encoder-dir` 는 빼도 됩니다. 둘 다 VAE·CLIP이 체크포인트 안에 들어 있습니다.
@@ -247,8 +247,8 @@ set COMMANDLINE_ARGS=--api --ckpt-dir E:\model --vae-dir E:\model\flux\vae --tex
 인자를 안 쓰고 폴더 자체를 잇는 방법입니다. **관리자 권한(또는 Windows 개발자 모드)이 필요**합니다.
 
 ```bat
-mklink /D "E:\programs\webui_forge\webui\models\Stable-diffusion\sdxl" "E:\model\sdxl"
-mklink /D "E:\programs\webui_forge\webui\models\Stable-diffusion\flux" "E:\model\flux"
+mklink /D "E:\programs\webui_forge\webui\models\Stable-diffusion\sdxl" "E:\models\sdxl"
+mklink /D "E:\programs\webui_forge\webui\models\Stable-diffusion\flux" "E:\models\flux"
 ```
 
 - 체크포인트는 이 방식도 됩니다. `walk_files()` 가 `followlinks=True` 로 돌고, **깨진 링크만** 건너뜁니다.
@@ -322,16 +322,16 @@ Forge 기본 저장 폴더는 `webui\outputs\txt2img-images\` 입니다. 여기�
 
 API만 쓰고 화면은 필요 없다면 `--nowebui` 를 씁니다(이때도 API는 켜집니다).
 
-모델을 `E:\model` 에 몰아 두려면 같은 줄에 경로를 더합니다(근거는 2-6).
+모델을 `E:\models` 에 몰아 두려면 같은 줄에 경로를 더합니다(근거는 2-6).
 
 ```bat
-set COMMANDLINE_ARGS=--api --ckpt-dir E:\model
+set COMMANDLINE_ARGS=--api --ckpt-dir E:\models
 ```
 
 GGUF처럼 VAE·텍스트 인코더를 따로 쓰는 구성이면 두 인자를 함께 넣습니다.
 
 ```bat
-set COMMANDLINE_ARGS=--api --ckpt-dir E:\model --vae-dir E:\model\flux\vae --text-encoder-dir E:\model\flux\text_encoder
+set COMMANDLINE_ARGS=--api --ckpt-dir E:\models --vae-dir E:\models\flux\vae --text-encoder-dir E:\models\flux\text_encoder
 ```
 
 ---
@@ -461,7 +461,7 @@ run_translate_test.bat --provider nim --list-models
 | --- | --- |
 | `Forge API에 연결할 수 없습니다` | Forge가 꺼졌거나 포트가 다름. `run.bat` 창이 떠 있는지, `--api 주소` 가 `http://127.0.0.1:7860` 인지 확인 |
 | `API가 꺼져 있습니다(HTTP 404)` | `webui\webui-user.bat` 의 `COMMANDLINE_ARGS` 에 `--api` 가 빠짐. 넣고 Forge 재시작 |
-| `체크포인트 '...' 이(가) 목록에 없습니다` | 파일이 `webui\models\Stable-diffusion` 또는 `--ckpt-dir` 로 준 폴더(`E:\model\sdxl` 등)에 없거나, UI에서 Refresh를 안 함. 목록에 뜨는 **정확한 파일명**을 `--checkpoint` 로 넘겨도 됨 |
+| `체크포인트 '...' 이(가) 목록에 없습니다` | 파일이 `webui\models\Stable-diffusion` 또는 `--ckpt-dir` 로 준 폴더(`E:\models\sdxl` 등)에 없거나, UI에서 Refresh를 안 함. 목록에 뜨는 **정확한 파일명**을 `--checkpoint` 로 넘겨도 됨 |
 | VAE / Text Encoder 목록에 `ae`·`clip_l`·`t5xxl` 이 안 보임 | `--vae-dir`·`--text-encoder-dir` 를 안 줬거나(`--ckpt-dir` 는 이 목록에 영향 없음), 링크 폴더를 훑지 못한 경우. 2-6 대로 두 인자를 주고 Forge 재시작 |
 | HTTP 422 | Forge가 요청 필드를 모름(버전이 오래됨). `update.bat` 으로 최신화 |
 | `CUDA out of memory` / 갑자기 10배 느려짐 | `GPU Weight` 를 낮추기, Offload Location을 `CPU`로, 해상도를 1024×1024 → 896×1152 등으로, 브라우저·다른 프로그램 종료 |

@@ -18,8 +18,8 @@
 
 필요한 것
   - 실행 중인 WebUI Forge (webui-user.bat에 --api 를 넣고 켠 상태, 기본 주소 http://127.0.0.1:7860)
-  - 모델 위치 : Forge는 E:\\programs\\webui_forge, 모델은 E:\\model\\<엔진>에 두고
-               webui-user.bat 에 --ckpt-dir E:\\model 을 넣으면 하위 폴더까지 찾습니다.
+  - 모델 위치 : Forge는 E:\\programs\\webui_forge, 모델은 E:\\models\\<엔진>에 두고
+               webui-user.bat 에 --ckpt-dir E:\\models 을 넣으면 하위 폴더까지 찾습니다.
                (--ckpt-dir 를 안 썼다면 webui\\models\\Stable-diffusion 를 봅니다)
   - GEMINI_API_KEY 또는 NVIDIA_API_KEY 중 하나
   - Python 패키지: requests, Pillow  (requirements.txt)
@@ -388,7 +388,7 @@ def resolve_checkpoint(api_url: str, wanted: str) -> str:
     raise ForgeError(
         f"체크포인트 '{wanted}' 이(가) Forge 목록에 없습니다.\n"
         f"  지금 보이는 체크포인트:\n{listing}\n"
-        "  - 파일을 webui\\models\\Stable-diffusion\\ 또는 --ckpt-dir 로 준 폴더(E:\\model\\sdxl 등)에 넣고\n"
+        "  - 파일을 webui\\models\\Stable-diffusion\\ 또는 --ckpt-dir 로 준 폴더(E:\\models\\sdxl 등)에 넣고\n"
         "    UI에서 새로고침(Refresh)한 뒤 다시 실행하세요.\n"
         "  - 또는 --checkpoint 로 정확한 파일명을 지정하세요."
     )
