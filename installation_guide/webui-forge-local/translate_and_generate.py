@@ -18,6 +18,9 @@
 
 필요한 것
   - 실행 중인 WebUI Forge (webui-user.bat에 --api 를 넣고 켠 상태, 기본 주소 http://127.0.0.1:7860)
+  - 모델 위치 : Forge는 E:\\programs\\webui_forge, 모델은 E:\\model\\<엔진>에 두고
+               webui-user.bat 에 --ckpt-dir E:\\model 을 넣으면 하위 폴더까지 찾습니다.
+               (--ckpt-dir 를 안 썼다면 webui\\models\\Stable-diffusion 를 봅니다)
   - GEMINI_API_KEY 또는 NVIDIA_API_KEY 중 하나
   - Python 패키지: requests, Pillow  (requirements.txt)
 
@@ -352,7 +355,7 @@ def ensure_forge_ready(api_url: str) -> None:
 
 
 def list_checkpoints(api_url: str) -> list[str]:
-    """체크포인트 목록. (models/Stable-diffusion 안의 파일들)"""
+    """체크포인트 목록. (models/Stable-diffusion 과 --ckpt-dir 로 준 폴더 안의 파일들)"""
     try:
         response = requests.get(f"{api_url.rstrip('/')}/sdapi/v1/sd-models", timeout=30)
         response.raise_for_status()
@@ -385,7 +388,8 @@ def resolve_checkpoint(api_url: str, wanted: str) -> str:
     raise ForgeError(
         f"체크포인트 '{wanted}' 이(가) Forge 목록에 없습니다.\n"
         f"  지금 보이는 체크포인트:\n{listing}\n"
-        "  - 파일을 webui\\models\\Stable-diffusion\\ 에 넣고 UI에서 새로고침(Refresh)한 뒤 다시 실행하세요.\n"
+        "  - 파일을 webui\\models\\Stable-diffusion\\ 또는 --ckpt-dir 로 준 폴더(E:\\model\\sdxl 등)에 넣고\n"
+        "    UI에서 새로고침(Refresh)한 뒤 다시 실행하세요.\n"
         "  - 또는 --checkpoint 로 정확한 파일명을 지정하세요."
     )
 
@@ -520,7 +524,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="번역에 쓸 API (기본: 키가 있는 쪽, 둘 다 있으면 gemini)")
     parser.add_argument("--api", default=DEFAULT_API_URL, help=f"Forge 주소 (기본 {DEFAULT_API_URL})")
     parser.add_argument("--checkpoint", default=None,
-                        help="체크포인트 파일명. 생략하면 모델 유형의 기본값을 씁니다.")
+                        help="체크포인트 파일명. 생략하면 모델 유형의 기본값을 씁니다. "
+                             "(--ckpt-dir 를 써서 Forge 목록에 flux\\... 처럼 폴더명이 붙어 있어도 파일명만 주면 됩니다)")
     parser.add_argument("--steps", type=int, default=None, help="샘플링 스텝 수")
     parser.add_argument("--width", type=int, default=None, help="가로 (기본 1024)")
     parser.add_argument("--height", type=int, default=None, help="세로 (기본 1024)")

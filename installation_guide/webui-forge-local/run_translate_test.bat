@@ -10,6 +10,8 @@ echo ============================================================
 echo.
 echo  먼저 WebUI Forge를 API 모드로 켜 두세요.
 echo    webui\webui-user.bat  의  COMMANDLINE_ARGS 에  --api
+echo    모델을 E:\model\엔진폴더 에 둔다면 거기에  --ckpt-dir E:\model  도 함께
+echo    (안 넣으면 webui\models\Stable-diffusion 을 봅니다)
 echo  (Forge가 꺼져 있으면 이 스크립트가 친절하게 알려 줍니다)
 echo.
 
@@ -110,7 +112,8 @@ echo  [오류] 위 메시지를 확인해 주세요. (종료 코드 %RC%)
 echo ============================================================
 echo  자주 있는 원인:
 echo   - Forge가 꺼져 있거나 --api 없이 켜져 있음
-echo   - 체크포인트 파일이 webui\models\Stable-diffusion 에 없음
+echo   - 체크포인트 파일이 webui\models\Stable-diffusion 또는
+echo     --ckpt-dir 로 준 폴더(E:\model\sdxl 등)에 없음
 echo   - API 키가 틀렸거나 크레딧이 없음
 echo.
 pause
