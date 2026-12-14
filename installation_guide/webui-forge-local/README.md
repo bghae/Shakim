@@ -364,6 +364,8 @@ notepad .env
 GEMINI_API_KEY=발급받은키
 # 또는
 NVIDIA_API_KEY=nvapi-발급받은키
+# 선택: NIM 번역 응답 한도 (기본 1024). 추론형 모델에서 번역문이 잘리면 늘리세요.
+#NIM_MAX_TOKENS=1024
 ```
 
 `setx GEMINI_API_KEY "..."` 로 Windows 환경변수에 넣어도 됩니다(새로 연 창부터 적용).
@@ -447,11 +449,12 @@ run_translate_test.bat --provider nim --list-models
 | 공급자 | 기본값 | 바꿀 때 |
 | --- | --- | --- |
 | Gemini | `gemini-3.5-flash-lite` | `.env` 에 `GEMINI_MODEL=gemini-3.8-flash` (또는 `gemini-4-hydrogen`) |
-| NIM | `nvidia/nemotron-3.5-bolt-e4b` | `.env` 에 `NIM_MODEL=google/gemma-3-12b-it` |
+| NIM | `z-ai/glm-5.3-flash` | `.env` 에 `NIM_MODEL=google/gemma-3-12b-it` |
 
 - Gemini 문서 기준으로 `gemini-2.5-flash` 는 `gemini-3.5-flash-lite` 로 대체되었습니다. 짧은 번역에는 flash-lite 계열이 가장 저렴하고 빠릅니다.
-- NIM은 모델 id가 자주 바뀝니다. **`--list-models` 로 지금 목록을 확인**하고 `.env` 에 넣으세요. 번역용으로는 `google/gemma-3-12b-it`, `nvidia/nemotron-3.5-lightning-30b-a3b` 같은 instruct 계열이 무난합니다.
-- 추론(reasoning)만 하고 본문을 비우는 모델은 스크립트가 "추론만 돌려줬습니다"라고 알려 줍니다. 그때는 다른 모델 id로 바꾸면 됩니다.
+- NIM은 모델 id가 자주 바뀌고, 서버 쪽 사정으로 특정 모델이 `DEGRADED`(호출 불가)가 되기도 합니다. 그래서 **`--list-models` 로 지금 목록을 확인**하고 `.env` 에 넣으세요. 번역용으로는 기본값 `z-ai/glm-5.3-flash` 외에 `google/gemma-3-12b-it`, `nvidia/nemotron-3.5-lightning-30b-a3b` 같은 instruct 계열이 무난합니다.
+- 기본값 `z-ai/glm-5.3-flash` 는 추론(reasoning)을 함께 만드는 모델이라, 응답 토큰 한도(`max_tokens`)를 추론과 본문이 나눠 씁니다. 그래서 스크립트는 기본 1024로 넉넉히 잡고, `.env` 의 `NIM_MAX_TOKENS` 로 바꿀 수 있게 했습니다. 번역문이 중간에 끊기거나 본문이 비면 2048처럼 늘려 보세요.
+- 추론(reasoning)만 하고 본문을 비우는 모델은 스크립트가 "추론만 돌려줬습니다"라고 알려 줍니다. 그때는 `NIM_MAX_TOKENS` 를 늘리거나 다른 모델 id로 바꾸면 됩니다.
 
 ---
 
@@ -469,6 +472,8 @@ run_translate_test.bat --provider nim --list-models
 | 첫 생성이 몇 분씩 걸림 | 모델 로딩 시간. 두 번째 이미지부터가 실제 속도 |
 | Gemini 404 (모델 없음) | `.env` 의 `GEMINI_MODEL` 을 현재 id로 (`gemini-3.5-flash-lite` 등) |
 | NIM 404 (모델 없음) | `--list-models` 로 확인한 id로 `NIM_MODEL` 교체 |
+| NIM 400 `DEGRADED function cannot be invoked` | 그 모델이 NIM 쪽에서 일시 중단된 상태. `--list-models` 로 다른 id를 골라 `NIM_MODEL` 에 넣기 (기본값 `z-ai/glm-5.3-flash`) |
+| `NIM 응답이 비었습니다(finish_reason=length)` | 추론 토큰이 `max_tokens` 를 다 씀. `.env` 에 `NIM_MAX_TOKENS=2048` 처럼 늘리기 |
 | 한글이 깨져 보임 | `.bat` 이 `chcp 65001` 을 실행하고 스크립트도 UTF-8로 출력합니다. 그래도 깨지면 콘솔 글꼴을 바꿔 보세요 |
 | `.venv` 설치가 실패 | 인터넷 확인 후 `.venv` 폴더를 지우고 다시 실행 |
 

@@ -62,7 +62,13 @@ GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"     # 짧은 번역에는 가장 
 
 # NVIDIA NIM: OpenAI 호환 채팅 completions. 모델 id는 카탈로그 값 그대로 씁니다.
 NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
-NIM_DEFAULT_MODEL = "nvidia/nemotron-3.5-bolt-e4b"
+NIM_DEFAULT_MODEL = "z-ai/glm-5.3-flash"         # 번역용 기본값 (추론을 함께 만드는 모델)
+
+# NIM 번역 요청의 max_tokens.
+# glm-5.3-flash 처럼 추론(reasoning)을 함께 만드는 모델은 추론 토큰과 본문 토큰을 이 한도에서
+# 나눠 쓰기 때문에, 번역문 길이만 보고 작게 잡으면 추론이 한도를 다 써서 본문(content)이
+# 잘리거나 비어 버립니다. 그래서 여유를 두고, .env 의 NIM_MAX_TOKENS 로 바꿀 수 있게 했습니다.
+NIM_DEFAULT_MAX_TOKENS = 1024
 
 # 모델 유형별 기본 생성 파라미터.
 #   flux: Forge 저자의 Flux 안내(Steps 20, Sampler Euler, Schedule type Simple,
@@ -263,11 +269,32 @@ def translate_with_gemini(korean: str, model_type: str, api_key: str, model: str
 # 1) 번역: NVIDIA NIM (OpenAI 호환)
 # ---------------------------------------------------------------------------
 
+def nim_max_tokens() -> int:
+    """NIM 번역 요청에 쓸 max_tokens. .env 의 NIM_MAX_TOKENS 로 덮어쓸 수 있습니다."""
+    raw = os.environ.get("NIM_MAX_TOKENS", "").strip()
+    if not raw:
+        return NIM_DEFAULT_MAX_TOKENS
+    try:
+        value = int(raw)
+    except ValueError:
+        print(f"[안내] NIM_MAX_TOKENS='{raw}' 는 숫자가 아니어서 기본값 {NIM_DEFAULT_MAX_TOKENS} 을 씁니다.")
+        return NIM_DEFAULT_MAX_TOKENS
+    if value <= 0:
+        print(f"[안내] NIM_MAX_TOKENS={value} 는 쓸 수 없어 기본값 {NIM_DEFAULT_MAX_TOKENS} 을 씁니다.")
+        return NIM_DEFAULT_MAX_TOKENS
+    return value
+
+
 def translate_with_nim(korean: str, model_type: str, api_key: str, model: str, timeout: int = 90) -> str:
     """
     NVIDIA NIM(integrate.api.nvidia.com/v1)의 chat/completions 로 번역합니다.
     OpenAI SDK와 같은 모양이라 messages/choices 구조를 그대로 씁니다.
+
+    기본 모델(glm-5.3-flash)은 추론(reasoning_content)을 함께 만드는 모델이라
+    max_tokens 를 번역문 길이만 보고 잡으면 추론이 한도를 다 써서 본문(content)이
+    잘리거나 비어 옵니다. 그래서 넉넉히 잡고(NIM_DEFAULT_MAX_TOKENS), 잘린 경우를 따로 알려 줍니다.
     """
+    max_tokens = nim_max_tokens()
     url = f"{NIM_BASE_URL.rstrip('/')}/chat/completions"
     payload = {
         "model": model,
@@ -276,7 +303,7 @@ def translate_with_nim(korean: str, model_type: str, api_key: str, model: str, t
             {"role": "user", "content": korean},
         ],
         "temperature": 0.3,
-        "max_tokens": 512,
+        "max_tokens": max_tokens,
         "stream": False,
     }
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
@@ -303,17 +330,35 @@ def translate_with_nim(korean: str, model_type: str, api_key: str, model: str, t
     if not choices:
         raise TranslateError(f"NIM 응답에 choices가 없습니다: {_short(json.dumps(data, ensure_ascii=False))}")
 
-    message = choices[0].get("message") or {}
+    choice = choices[0]
+    finish_reason = choice.get("finish_reason")
+    message = choice.get("message") or {}
     text = (message.get("content") or "").strip()
+    reasoning = (message.get("reasoning_content") or "").strip()
+
     if not text:
         # 추론형(reasoning) 모델은 내용을 reasoning_content 에만 넣고 content 를 비우기도 합니다.
-        reasoning = (message.get("reasoning_content") or "").strip()
         if reasoning:
             raise TranslateError(
-                "모델이 본문 대신 추론(reasoning_content)만 돌려줬습니다. "
-                "번역용으로는 일반 instruct 모델을 쓰는 편이 좋습니다. NIM_MODEL 을 바꿔 보세요."
+                "모델이 본문 대신 추론(reasoning_content)만 돌려줬습니다"
+                f"(max_tokens={max_tokens}, finish_reason={finish_reason}). "
+                "추론이 토큰 한도를 다 쓴 경우이니 .env 에 NIM_MAX_TOKENS=2048 처럼 넉넉히 넣어 "
+                "다시 실행해 보세요. 그래도 본문이 비면 NIM_MODEL 을 일반 instruct 모델"
+                "(예: google/gemma-3-12b-it)로 바꾸는 편이 좋습니다."
             )
-        raise TranslateError(f"NIM 응답이 비었습니다. finish_reason={choices[0].get('finish_reason')}")
+        if finish_reason == "length":
+            raise TranslateError(
+                f"NIM 응답이 비었습니다(finish_reason=length). max_tokens={max_tokens} 를 추론 토큰이 "
+                "다 써 버린 것으로 보입니다. .env 에 NIM_MAX_TOKENS=2048 처럼 더 크게 넣어 다시 실행하세요."
+            )
+        raise TranslateError(f"NIM 응답이 비었습니다. finish_reason={finish_reason}")
+
+    if finish_reason == "length":
+        # 본문이 왔더라도 length 로 끝났다면 문장이 중간에 잘린 것이라, 생성 전에 알려 줍니다.
+        print(
+            f"[안내] 추론 토큰 때문에 응답이 max_tokens({max_tokens})에서 끊겼습니다. "
+            "번역문이 잘렸다면 .env 의 NIM_MAX_TOKENS 를 늘려 보세요."
+        )
     return text
 
 
