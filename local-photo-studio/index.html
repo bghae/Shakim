@@ -289,6 +289,12 @@
   .gbadge.wait{ background:rgba(169,118,31,.9); }
   .gbadge.gen{ background:rgba(47,111,158,.92); }
   .gbadge.block{ background:rgba(161,84,72,.9); }
+  /* 카드 좌측 상단: 완료된 사진은 상태 대신 모델 머리글자만 답니다.
+     F = Flux.1(차분한 남보라), S = SDXL(차분한 틸). 한 글자라 좌우 여백을 줄여 동그랗게 보이게 합니다. */
+  .gbadge.model{ font-family:var(--cond); font-size:11px; letter-spacing:.06em;
+    padding:2px 6px 1px; }
+  .gbadge.flux{ background:rgba(74,84,166,.92); color:#F2F1FF; }
+  .gbadge.sdxl{ background:rgba(42,107,110,.92); color:#EAF7F5; }
   .fav{ position:absolute; right:6px; top:11px; width:26px; height:26px; border-radius:50%;
     border:0; background:rgba(0,0,0,.45); color:#F6EFE2; font-size:14px; line-height:1;
     display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; }
@@ -2144,6 +2150,18 @@
     return '완료';
   }
 
+  /* 완료된 카드의 좌측 상단 배지는 상태('완료') 대신 그 사진을 만든 모델의 머리글자를 씁니다.
+     모델은 메모에서 읽습니다 — app.py 가 'Flux.1 · …' / 'SDXL · …',
+     img2img 는 'img2img (강도 …) · Flux.1 · …' 꼴로 저장합니다.
+     메모에 모델이 없는 옛 예시 카드(g_01~g_05 등)는 배지를 달지 않습니다(모델을 알 수 없으므로). */
+  function galleryModelBadge(g){
+    if (g.status && g.status !== 'done') return null;      // 대기·생성·차단·실패 상태는 기존 배지
+    var memo = (g && g.memo) ? String(g.memo) : '';
+    if (/flux/i.test(memo)) return { text: 'F', cls: ' flux', title: 'Flux.1' };
+    if (/sdxl/i.test(memo)) return { text: 'S', cls: ' sdxl', title: 'SDXL' };
+    return null;
+  }
+
   var openEnPrompts = {};
 
   /* ══════════════ 갤러리 상태 필터 5종 ══════════════ */
@@ -2250,9 +2268,16 @@
       frame.appendChild(emp);
     }
 
-    var badgeCls = g.status === 'generating' ? ' gen' : (g.status === 'pending' ? ' wait' : ((g.status === 'blocked' || g.status === 'error') ? ' block' : ''));
-    var badge = el('span', 'gbadge' + badgeCls, statusLabel(g.status));
-    frame.appendChild(badge);
+    // 좌측 상단: 완료된 사진이면 모델 배지(F / S), 그 밖의 상태는 지금까지처럼 상태 배지.
+    var model = galleryModelBadge(g);
+    if (model){
+      var modelBadge = el('span', 'gbadge model' + model.cls, model.text);
+      modelBadge.title = model.title;
+      frame.appendChild(modelBadge);
+    } else if (g.status && g.status !== 'done'){
+      var badgeCls = g.status === 'generating' ? ' gen' : (g.status === 'pending' ? ' wait' : ' block');
+      frame.appendChild(el('span', 'gbadge' + badgeCls, statusLabel(g.status)));
+    }
 
     // 생성 방식 배지: 돋보기 아이콘 대신 t2i / i2i (백엔드 mode, 없으면 제목·메모로 추정)
     var isI2i = galleryMode(g) === 'i2i';

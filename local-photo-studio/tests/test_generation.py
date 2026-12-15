@@ -1538,6 +1538,98 @@ class ModeBadgeCaseTest(unittest.TestCase):
             self.assertIn("return '%s'" % mode, HTML_SCRIPT)
 
 
+class GalleryModelBadgeUiTest(unittest.TestCase):
+    """갤러리 카드 좌측 상단 배지 — 완료된 사진은 '완료' 대신 모델 머리글자(F = Flux.1 / S = SDXL)만.
+
+    대기(pending)·생성 중(generating)·차단(blocked)·실패(error)는 지금까지처럼 상태 배지,
+    모델을 알 수 없는 옛 예시 사진(g_01~g_05, 메모가 빈 카드)은 완료일 때 배지를 달지 않습니다.
+    """
+
+    # app.py 가 실제로 저장하는 메모 꼴
+    #   _run_one / api_generate      : 'Flux.1 · …' / 'SDXL · …'
+    #   _run_one_img2img / api_…     : 'img2img (강도 …) · Flux.1 · …'
+    FLUX_MEMO = "Flux.1 · 번역 없이 · 832x1216 · 28 steps · ReActor 적용 안 함"
+    SDXL_MEMO = "SDXL · NIM · 832x1216 · 28 steps · ReActor 적용 안 함"
+    FLUX_I2I_MEMO = "img2img (강도 0.65) · Flux.1 · 번역 없이 · 832x1216 · 28 steps"
+
+    @staticmethod
+    def rule():
+        """galleryModelBadge 본문에서 상태 가드와 모델 분기(정규식·글자·색 클래스·툴팁)를 꺼냅니다."""
+        body = js_function("galleryModelBadge")
+        guard = re.search(r"if \(g\.status && g\.status !== 'done'\) return null;", body)
+        branches = re.findall(
+            r"if \((/[^/\n]+/[a-z]*)\.test\(memo\)\)\s*"
+            r"return \{ text: '([^']+)', cls: '([^']*)', title: '([^']+)' \};", body)
+        return body, guard, branches
+
+    @staticmethod
+    def compile_js(literal):
+        """'/flux/i' 꼴의 JS 정규식을 파이썬 re 로 옮깁니다(여기서 쓰는 문법은 둘이 같습니다)."""
+        m = re.match(r"^/(.*)/([a-z]*)$", literal, re.S)
+        if not m:
+            raise AssertionError("JS 정규식을 읽지 못했습니다: %s" % literal)
+        flags = re.I if "i" in m.group(2) else 0
+        return re.compile(m.group(1), flags)
+
+    def badge(self, status, memo):
+        """화면이 고르는 좌측 상단 배지 — JS 분기를 같은 순서로 파이썬에서 적용한 값."""
+        body, guard, branches = self.rule()
+        self.assertIsNotNone(guard, "완료가 아닌 상태에는 모델 배지를 달지 않아야 합니다")
+        if status and status != "done":
+            return None
+        for literal, text, cls, title in branches:
+            if self.compile_js(literal).search(memo or ""):
+                return {"text": text, "cls": cls.strip(), "title": title}
+        return None
+
+    def test_done_cards_show_the_model_initial(self):
+        self.assertEqual(self.badge("done", self.FLUX_MEMO),
+                         {"text": "F", "cls": "flux", "title": "Flux.1"})
+        self.assertEqual(self.badge("done", self.SDXL_MEMO),
+                         {"text": "S", "cls": "sdxl", "title": "SDXL"})
+        self.assertEqual(self.badge("done", self.FLUX_I2I_MEMO)["text"], "F")   # img2img 로 만든 Flux 사진
+        self.assertEqual(self.badge("done", "img2img (강도 0.80) · SDXL · NIM")["text"], "S")
+        self.assertEqual(len(self.rule()[2]), 2)                                  # 두 모델만
+
+    def test_done_card_without_model_hides_the_badge(self):
+        # 옛 예시 사진(g_01~g_05)은 메모가 빈 카드입니다 — '완료' 대신 아무것도 달지 않습니다.
+        self.assertIsNone(self.badge("done", ""))
+        self.assertIsNone(self.badge("done", None))
+        self.assertIsNone(self.badge("done", "밑그림 없이 만든 사진"))   # 모델 이름이 없는 옛 메모
+        self.assertIsNone(self.badge("", ""))                           # status 가 비어도 마찬가지
+
+    def test_other_states_keep_their_status_badge(self):
+        for status in ("pending", "generating", "blocked", "error"):
+            self.assertIsNone(self.badge(status, self.FLUX_MEMO))   # 모델을 알아도 상태를 먼저 보여 줍니다
+        label = js_function("statusLabel")
+        for text in ("생성 대기", "생성 중", "필터 차단", "생성 실패"):
+            self.assertIn("'%s'" % text, label)
+        card = js_function("galleryCard")
+        for cls in (" gen", " wait", " block"):                     # 상태별 색도 그대로
+            self.assertIn("'%s'" % cls, card)
+        self.assertIn("statusLabel(g.status)", card)
+
+    def test_card_puts_the_model_badge_where_the_status_badge_was(self):
+        card = js_function("galleryCard")
+        self.assertIn("galleryModelBadge(g)", card)
+        self.assertIn("'gbadge model' + model.cls", card)
+        self.assertIn("modelBadge.title = model.title", card)     # 마우스 올리면 Flux.1 / SDXL
+        self.assertNotIn("'완료'", card)                            # '완료' 글자는 카드에서 사라졌습니다
+        self.assertGreater(card.index("'gbadge model'"), card.index("frame ="))
+
+    def test_css_gives_each_model_its_own_quiet_colour(self):
+        card_css = re.search(r"\.gbadge\{[^}]*\}", HTML_TEXT).group(0)
+        self.assertIn("left:6px", card_css)                       # 자리는 좌측 상단 그대로
+        self.assertIn("top:12px", card_css)
+        flux = re.search(r"\.gbadge\.flux\{([^}]*)\}", HTML_TEXT).group(1)
+        sdxl = re.search(r"\.gbadge\.sdxl\{([^}]*)\}", HTML_TEXT).group(1)
+        for css in (flux, sdxl):
+            self.assertIn("background:", css)
+            self.assertIn("color:", css)
+        self.assertNotEqual(flux, sdxl)                            # 두 모델을 색으로 구분
+        self.assertIn(".gbadge.model{", HTML_TEXT)                 # 한 글자용 여백·글꼴
+
+
 class GalleryBulkDeleteTest(unittest.TestCase):
     """갤러리 상태 필터 5종 건수(gallery_counts)와 선택된 상태 일괄 삭제(DB 기준).
 
