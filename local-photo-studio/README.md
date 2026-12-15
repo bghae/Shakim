@@ -230,10 +230,10 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 ```
 
 - `/api/generate` 가 `generating` 으로 즉시 응답하는지
+- 번역 경로: NIM(`chat/completions`), Gemini(`generateContent`), 번역 없이(영문 그대로)
 - ReActor 포함/미포함 양쪽에서 payload 모양(`alwayson_scripts.reactor.args` 21개)
 - `Restore Face` `None`/`CodeFormer` 전달
 - Flux/SDXL 프리셋과 체크포인트 해시 제거 매칭
-- 번역 없이(영문 그대로) 모드
 - Forge 실패 시 `error` + 사유 기록
 - 업로드한 참조 사진이 ReActor 원본으로 들어가는지
 

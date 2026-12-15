@@ -101,6 +101,13 @@ class MockHandler(BaseHTTPRequestHandler):
                 "images": [PNG_B64],
                 "info": json.dumps({"seed": 12345, "sd_model_name": "mock"}),
             })
+        if self.path.startswith("/v1beta/models/") and self.path.endswith(":generateContent"):
+            body = self._read_body()
+            server.gemini_calls.append(body)
+            return self._json(200, {
+                "candidates": [{"content": {"parts": [{"text": TRANSLATED_SDXL}]},
+                                "finishReason": "STOP"}],
+            })
         if self.path.startswith("/v1/chat/completions"):
             body = self._read_body()
             server.nim_calls.append(body)
@@ -117,6 +124,7 @@ class GenerationTest(unittest.TestCase):
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
         cls.server.payloads = []
         cls.server.nim_calls = []
+        cls.server.gemini_calls = []
         cls.server.fail_status = 0
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -133,6 +141,7 @@ class GenerationTest(unittest.TestCase):
     def setUp(self):
         self.server.payloads.clear()
         self.server.nim_calls.clear()
+        self.server.gemini_calls.clear()
         self.server.fail_status = 0
 
     # ------------------------------------------------------------------
@@ -245,6 +254,24 @@ class GenerationTest(unittest.TestCase):
         self.assertEqual(item["status"], "done", item.get("memo"))
         self.assertEqual(item["english_prompt"], "a woman in a white shirt, morning light")
         self.assertEqual(self.server.nim_calls, [])
+        self.assertEqual(self.server.gemini_calls, [])
+
+    def test_gemini_translator(self):
+        os.environ["GEMINI_API_KEY"] = "test-key"
+        translator.GEMINI_BASE_URL = self.base
+        try:
+            gid = self._generate(translator="gemini")
+            item = self._wait(gid)
+            self.assertEqual(item["status"], "done", item.get("memo"))
+            self.assertIn("Gemini", item["memo"])
+            self.assertTrue(item["english_prompt"].startswith("korean woman"))
+            self.assertEqual(len(self.server.gemini_calls), 1)
+            self.assertEqual(self.server.nim_calls, [])
+            call = self.server.gemini_calls[0]
+            self.assertIn("SDXL", call["systemInstruction"]["parts"][0]["text"])
+            self.assertEqual(call["contents"][0]["parts"][0]["text"], "카페 창가에 앉은 여성, 아침 자연광")
+        finally:
+            translator.GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 
     def test_forge_failure_marks_error(self):
         self.server.fail_status = 500
