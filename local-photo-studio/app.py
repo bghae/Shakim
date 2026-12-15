@@ -268,6 +268,7 @@ def assemble(options, catalog):
 
     순서는 구도(샷) → 인물 묘사 → 포즈 → 의상 → 배경 → 표정/분위기 → 조명 → 질감/마감.
     인물 칩은 제목(text)이 아니라 상세 묘사(desc)를 넣습니다.
+    끝에는 아무 문장도 덧붙이지 않습니다 — 칩 조합 그대로가 프롬프트입니다.
     """
     def texts(key):
         ids = options.get(key) or []
@@ -311,7 +312,6 @@ def assemble(options, catalog):
         bits.append("조명은 %s." % t["light"])
     if t["texture"]:
         bits.append("질감과 마감은 %s." % t["texture"])
-    bits.append("참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로.")
     return " ".join(bits)
 
 

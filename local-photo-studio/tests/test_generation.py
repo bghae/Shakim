@@ -1134,7 +1134,25 @@ class CatalogAndPromptTest(unittest.TestCase):
         self.assertLess(text.index("구도는"), text.index("인물은"))
         self.assertLess(text.index("인물은"), text.index("포즈는"))
         self.assertLess(text.index("포즈는"), text.index("배경은"))
-        self.assertTrue(text.endswith("참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로."))
+        # 끝에는 아무 문장도 덧붙지 않는다(참조 유지 문장 제거)
+        self.assertNotIn("참조 이미지의 얼굴과 체형", text)
+        self.assertTrue(text.endswith("배경은 카페 창가."), text)
+
+    def test_assemble_ends_with_the_chip_prompt_only(self):
+        """회귀 — 칩 조합 프롬프트 끝에 사족(참조 유지 문장)을 붙이지 않는다."""
+        cat = studio_app.DEFAULT_CATALOG_IDS
+        opts = {g["key"]: [g["chips"][0]["id"]] for g in cat}
+        text = studio_app.assemble(opts, cat)
+        self.assertNotIn("참조 이미지의 얼굴과 체형", text)
+        self.assertNotIn("자연스럽고 고화질로", text)
+        self.assertTrue(text.endswith("질감과 마감은 실사 스냅(필름)."), text)
+        # 질감을 고르지 않아도 마지막은 고른 칩 문장 그대로
+        opts.pop("texture")
+        text = studio_app.assemble(opts, cat)
+        self.assertTrue(text.endswith("조명은 이른 새벽(블루아워)."), text)
+        self.assertNotIn("참조 이미지의 얼굴과 체형", text)
+        # 아무것도 고르지 않으면 '김비서 화보.' 한 문장뿐
+        self.assertEqual(studio_app.assemble({}, cat), "김비서 화보.")
 
     def test_old_catalog_is_reordered_in_place(self):
         old_order = ("subject", "bg", "style", "color", "material",
@@ -1419,13 +1437,19 @@ class ExternalCallDefaultsTest(unittest.TestCase):
         self.assertIn("pickSetting(ext, 'negative', base.negative || '')", body)
         self.assertIn("if (model === 'flux' && distilled !== null", body)
 
-    def test_external_call_without_reference_drops_the_reference_sentence(self):
-        prompt = js_function("externalPrompt")
-        self.assertIn("REF_FACE_SENTENCE", prompt)
-        self.assertIn("ext.ref.id !== 'none'", prompt)          # 참조를 줬으면 문장 그대로
-        self.assertIn("'자연스럽고 고화질의 사진으로.'", prompt)
+    def test_prompt_has_no_trailing_reference_sentence(self):
+        """회귀 — 화면 프롬프트도 외부 호출 프롬프트도 끝에 사족을 붙이지 않는다."""
+        self.assertNotIn("REF_FACE_SENTENCE", HTML_SCRIPT)
+        self.assertNotIn("externalPrompt", HTML_SCRIPT)
+        self.assertNotIn("참조 이미지의 얼굴과 체형", HTML_TEXT)
+        self.assertNotIn("자연스럽고 고화질의 사진으로.", HTML_SCRIPT)   # 예전 대체 문장도 없음
         build = js_function("buildPrompt")
-        self.assertIn("bits.push(REF_FACE_SENTENCE);", build)   # 화면 프롬프트 문장은 그대로
+        tail = build.split("if (tex) bits.push('질감과 마감은 ' + tex + '.');")[-1]
+        self.assertIn("return bits.join(' ');", tail)                  # 마지막은 칩 문장 그대로
+        self.assertNotIn("bits.push(", tail)
+        body = js_function("buildGenerateBody")
+        self.assertIn("prompt: req.prompt,", body)                     # 외부 호출도 조합 그대로
+        self.assertNotIn("externalPrompt", body)
 
     def test_script_sends_the_defaults_as_one_argument(self):
         script = (ROOT / "tools" / "random_batch.py").read_text(encoding="utf-8")

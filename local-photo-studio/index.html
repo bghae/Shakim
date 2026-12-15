@@ -1055,9 +1055,7 @@
       return ((c.desc || '').trim()) || c.text;
     }).join(' · ');
   }
-  /* 화면 프롬프트의 마무리 문장(참조 얼굴 유지). 외부 호출이 참조를 쓰지 않을 때만
-     externalPrompt 가 중립 문장으로 바꿔 넣습니다(화면 문장은 그대로입니다). */
-  var REF_FACE_SENTENCE = '참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로.';
+  /* 칩 조합 그대로가 프롬프트입니다(끝에 덧붙이는 문장 없음). */
   function buildPrompt(){
     var subj = subjectPromptText(), shot = t('shot'), pose = t('pose'), style = t('style'),
         color = t('color'), mat = t('material'), bg = t('bg'), mood = t('mood'),
@@ -1076,7 +1074,6 @@
     if (mood) bits.push('표정과 분위기는 ' + mood + '.');
     if (light) bits.push('조명은 ' + light + '.');
     if (tex) bits.push('질감과 마감은 ' + tex + '.');
-    bits.push(REF_FACE_SENTENCE);
     return bits.join(' ');
   }
   function currentPrompt(){
@@ -3339,7 +3336,7 @@
     var body = {
       client_id: cid || clientId,
       options: req.options,
-      prompt: ext ? externalPrompt(req.prompt, ext) : req.prompt,
+      prompt: req.prompt,
       ref: ext ? ext.ref : req.ref,
       model_type: model,
       translator: genCfg.translator,
@@ -4042,14 +4039,6 @@
         if (opts[key] !== undefined && opts[key] !== null) out[key] = opts[key];
       });
     return out;
-  }
-
-  /* 참조 이미지를 쓰지 않는 외부 호출에서는 '참조 이미지의 얼굴…' 문장이 맞지 않으므로 중립 문장으로 바꿉니다.
-     화면이 만드는 프롬프트(buildPrompt)는 그대로입니다. */
-  function externalPrompt(prompt, ext){
-    var text = prompt || '';
-    if (!ext || (ext.ref && ext.ref.id !== 'none')) return text;
-    return text.split(REF_FACE_SENTENCE).join('자연스럽고 고화질의 사진으로.');
   }
 
   /* 랜덤 배치를 n회 시작하고, 다 보내면 {requested, sent, failed, model_type, ref, restore_face} 로 끝나는
