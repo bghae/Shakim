@@ -17,6 +17,7 @@ GPU 일은 데스크톱이 합니다.
 - 참조 이미지를 고르면 Forge의 **ReActor**(얼굴 교체)가 `alwayson_scripts`로 자동으로 붙습니다.
 - `installation_guide/webui-forge-local/` 의 번역·프리셋·체크포인트 매칭 로직을 그대로 쓰고,
   CLI 대신 웹 화면과 백그라운드 작업으로 감쌌습니다.
+- 노트북 대신 **리눅스 홈서버**에 두고 같은 공유기의 폰에서 접속할 수도 있습니다 → 아래 **3-3**
 
 ---
 
@@ -27,6 +28,7 @@ GPU 일은 데스크톱이 합니다.
 | 데스크톱(Python/GPU) | WebUI Forge 설치 + 모델(SDXL·Flux) + **`--api --listen`** + 7860 포트 방화벽 허용 |
 | 데스크톱(확장) | **ReActor** 확장 + `inswapper_128.onnx` 모델 (얼굴 교체를 쓸 때만) |
 | 노트북 | Python 3.10+ (또는 [uv](https://docs.astral.sh/uv/)) |
+| 리눅스 서버(홈서버) | Python 3.10+ 와 `python3-venv` (또는 [uv](https://docs.astral.sh/uv/)) — `run.sh` |
 | 계정 | NVIDIA NIM 키(`nvapi-...`) 또는 Gemini 키 — 번역용, 둘 중 하나 |
 
 Forge 설치·모델 준비·API 켜는 방법은 [`../installation_guide/webui-forge-local/README.md`](../installation_guide/webui-forge-local/README.md)
@@ -84,6 +86,9 @@ Forge가 꺼졌거나 `--listen`·방화벽 문제입니다.
 
 ## 3. 노트북: 설치와 실행
 
+Windows 노트북에서는 `run.bat`, 리눅스 서버(홈서버)에서는 `run.sh` 를 씁니다.
+리눅스에서 폰으로 접속하는 경우는 아래 **3-3** 을 먼저 보세요.
+
 ```bat
 cd local-photo-studio
 run.bat
@@ -123,6 +128,106 @@ PORT=5000
 ```
 
 `PORT` 를 바꿨다면 `http://127.0.0.1:<PORT>/` 로 엽니다.
+
+### 3-3. 리눅스 서버(홈서버)에서 실행 — `run.sh`
+
+GUI 없는 리눅스 서버(예: Ubuntu 24.04)에 두고 **같은 공유기의 폰에서 접속**할 때 씁니다.
+`run.bat` 과 하는 일은 같고, 브라우저를 열지 않는 것만 다릅니다.
+
+```bash
+cd local-photo-studio
+chmod +x run.sh      # 저장소에서 받은 파일에 실행 권한이 없을 때 한 번만
+./run.sh             # 포그라운드 실행 (Ctrl+C 로 종료)
+./run.sh --bg        # 백그라운드 실행 → studio.log 에 로그, .studio.pid 에 PID
+./run.sh --status    # 실행 중이면 0, 아니면 3
+./run.sh --stop      # 백그라운드 서버를 정상 종료(10초 뒤에도 남으면 강제)
+```
+
+`run.sh` 가 하는 일:
+
+1. `.env` 가 없으면 `.env.example` 을 복사하고, 채울 항목(`FORGE_API_URL`, 번역 키, `HOST`, `PORT`)을
+   화면에 알려 줍니다. 이미 있으면 곧바로 실행합니다.
+2. `.venv` 를 만들고 `requirements.txt` 를 설치합니다. `uv` 가 있으면 uv로, 없으면
+   `python3 -m venv` 로. 두 번째 실행부터는 `requirements.txt` 가 바뀌었을 때만 다시 설치합니다.
+3. `app.py` 를 켭니다. `HOST=0.0.0.0` 이면 폰에서 열 주소도 함께 찍어 줍니다.
+
+말로 물어볼 수 없는 실행(`--bg`, cron, systemd)에서는 `.env` 안내를 찍고 **멈추지 않고** 그대로 진행합니다.
+
+#### 준비물 (한 번만)
+
+```bash
+sudo apt update && sudo apt install -y python3 python3-venv
+curl -LsSf https://astral.sh/uv/install.sh | sh      # 선택: uv (있으면 설치가 빠릅니다)
+```
+
+#### `.env` — 폰에서 열리게
+
+```dotenv
+FORGE_API_URL=http://<데스크톱IP>:7860
+NVIDIA_API_KEY=nvapi-...      # 또는 GEMINI_API_KEY=...
+HOST=0.0.0.0                  # 기본 127.0.0.1 은 서버 안에서만 열립니다
+PORT=5000
+```
+
+1. 서버 IP 확인: `hostname -I` (또는 `ip -4 addr show | grep inet`)
+2. 폰 브라우저에서 `http://<서버IP>:5000` → 브라우저 메뉴의 **홈 화면에 추가**로 앱처럼 열 수 있습니다.
+3. 서버에서 데스크톱 Forge가 보이는지 먼저 확인합니다.
+
+```bash
+curl http://<데스크톱IP>:7860/sdapi/v1/options
+```
+
+JSON이 나오면 성공입니다. 연결이 안 되면 2장(`--api --listen`, 7860 방화벽)을 다시 보세요.
+
+- 포트가 이미 쓰이면 `ss -ltnp | grep 5000` 으로 확인합니다. Docker·Portainer·AdGuard Home 을
+  같이 올린 서버라면 그쪽이 쓰는 포트를 피해 `.env` 의 `PORT` 를 바꾸세요.
+- 우분투 방화벽(`ufw`)을 켜 두었다면 같은 공유기 대역만 열어 줍니다
+  (예: `sudo ufw allow from 192.168.0.0/24 to any port 5000 proto tcp`).
+  공유기 포트 포워딩은 하지 마세요 — 앱에 인증이 없습니다.
+
+#### 로그 보기 · 멈추기
+
+```bash
+tail -f studio.log      # --bg 로 띄웠을 때 (5MB 를 넘으면 studio.log.1 로 한 번 밀어 둡니다)
+./run.sh --status
+./run.sh --stop
+```
+
+#### systemd 유저 서비스로 자동 시작
+
+재부팅·로그아웃 뒤에도 계속 돌게 하려면 `--bg` 대신 systemd 유저 서비스로 등록합니다.
+둘을 같이 쓰면 앱이 두 번 뜨니, systemd 를 쓸 때는 `./run.sh --stop` 으로 백그라운드 실행을 꺼 두세요.
+
+```ini
+# ~/.config/systemd/user/local-photo-studio.service
+[Unit]
+Description=로컬 포토 스튜디오
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Shakim/local-photo-studio
+ExecStart=%h/Shakim/local-photo-studio/.venv/bin/python app.py
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+# 처음 한 번: .venv 를 만들어 두고 바로 멈춥니다.
+cd ~/Shakim/local-photo-studio && ./run.sh --bg && ./run.sh --stop
+
+systemctl --user daemon-reload
+systemctl --user enable --now local-photo-studio
+loginctl enable-linger "$USER"        # 로그아웃해도 계속 돌게 (한 번만)
+journalctl --user -u local-photo-studio -f
+```
+
+- `WorkingDirectory` 는 이 폴더입니다(`.env`·`data/` 를 여기서 찾습니다). `%h` 는 홈 폴더로 바뀝니다.
+  저장소를 다른 곳에 받았다면 두 줄의 경로를 그에 맞게 고치세요.
+- 코드를 고친 뒤에는 `systemctl --user restart local-photo-studio`.
 
 ---
 
@@ -249,5 +354,6 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | `index.html` | 화면 한 장(HTML/CSS/JS) |
 | `assets/` | 기본 참조 이미지·씨앗 사진 |
 | `run.bat` | Windows 실행(가상환경·패키지·브라우저) |
+| `run.sh` | 리눅스(홈서버) 실행 — `.env` 준비, `.venv`, `--bg`/`--status`/`--stop` |
 | `tests/test_generation.py` | 모의 서버 기반 백엔드 테스트 |
 | `data/` | 실행하면 생기는 DB·사진 (git 제외) |
