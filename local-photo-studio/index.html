@@ -490,7 +490,7 @@
             <button class="btn" id="btnClear" type="button">전체 해제</button>
             <span class="spacer"></span>
             <span class="tag-note" id="lockNote">잠금 없음</span>
-            <span class="randbatch" title="랜덤을 다시 뽑아 1장씩 차례로 요청합니다">
+            <span class="randbatch" title="랜덤을 다시 뽑아 1장씩 연달아 요청합니다(생성은 서버 대기열에서 차례로)">
               <span class="prog" id="batchProgress" hidden></span>
               <span class="tag-note">횟수</span>
               <input type="text" id="batchCount" list="batchCountList" value="5" inputmode="numeric"
@@ -3202,11 +3202,13 @@
   }
 
   /* ══════════════ 생성 요청 ══════════════ */
-  /* 스튜디오 수동 생성과 랜덤 배치가 함께 쓰는 요청 본문(번역·프리셋·ReActor는 서버가 처리). */
-  function buildGenerateBody(count){
+  /* 스튜디오 수동 생성과 랜덤 배치가 함께 쓰는 요청 본문(번역·프리셋·ReActor는 서버가 처리).
+     cid 는 랜덤 배치가 회차마다 다른 값을 넣기 위한 것입니다(없으면 이 브라우저의 기본 client_id).
+     서버(/api/gallery)는 같은 client_id 의 pending 줄을 재사용하므로, 회차가 서로 줄을 덮어쓰지 않도록 나눕니다. */
+  function buildGenerateBody(count, cid){
     var req = currentRequest();
     var body = {
-      client_id: clientId,
+      client_id: cid || clientId,
       options: req.options,
       prompt: req.prompt,
       ref: req.ref,
@@ -3256,11 +3258,16 @@
   }
 
   /* ══════════════ 랜덤 배치 ══════════════ */
-  /* 매 회 랜덤을 다시 뽑고( = 랜덤 버튼과 같은 로직) 그 상태로 1장씩, 앞 회차가 끝난 뒤 다음 회차를 보냅니다. */
+  /* 매 회 랜덤을 다시 뽑고( = 랜덤 버튼과 같은 로직) 그 상태로 1장씩 '던지고' 바로 다음 회차를 보냅니다.
+     /api/generate 는 갤러리에 줄만 만들고 바로 돌려주므로(생성은 서버가 이어서), 회차마다 완료를 기다리지 않습니다. */
   var BATCH_MAX = 99;           // 직접 입력 상한(100 이상은 99로 보정)
   var BATCH_DEFAULT = 5;        // 기본 횟수
-  var BATCH_ITEM_TIMEOUT = 900000;   // 회당 대기 상한(첫 모델 로딩까지 고려)
-  var batch = { running:false, cancel:false, total:0, done:0, timer:null };
+  var BATCH_GAP_MIN = 300;      // 회차 사이 간격(ms) — 서버를 몰아치지 않을 정도만
+  var BATCH_GAP_MAX = 400;
+  var BATCH_FAIL_STREAK = 3;    // 연속 실패가 이만큼이면 서버가 응답하지 않는 것으로 보고 남은 회차를 멈춥니다
+  var BATCH_POLL_MAX = 4 * 60 * 60 * 1000;   // 대기열이 길 때 갤러리 자동 새로고침을 늘려 두는 상한(4시간)
+  var batch = { running:false, cancel:false, total:0, sent:0, failed:0, streak:0,
+                timer:null, lastError:'', resolve:null };
 
   /* 직접 입력한 횟수를 1~99 정수로 보정합니다(빈칸·0·음수·문자는 1, 상한 초과는 99 + 안내). */
   function batchCountValue(warn){
@@ -3286,17 +3293,26 @@
     if (btn){
       btn.textContent = batch.running ? '중단' : '랜덤 요청 보내기';
       btn.classList.toggle('stop', batch.running);
-      btn.title = batch.running ? '진행 중인 랜덤 배치를 멈춥니다' : '랜덤을 다시 뽑아 1장씩 차례로 요청합니다';
+      btn.title = batch.running ? '남은 요청을 멈춥니다'
+        : '랜덤을 다시 뽑아 1장씩 연달아 요청합니다(생성은 서버 대기열에서 차례로)';
     }
     if (ct) ct.disabled = batch.running;
     if (rnd) rnd.disabled = batch.running;
     if (!prog) return;
     prog.hidden = false;
+    var ok = Math.max(batch.sent - batch.failed, 0);
+    var failNote = batch.failed ? ' · 실패 ' + batch.failed + '건' : '';
     if (batch.running){
-      var cur = Math.min(batch.done + 1, batch.total);
-      prog.textContent = cur + ' / ' + batch.total + ' 생성 중 · 남은 ' + Math.max(batch.total - batch.done, 0) + '회';
+      prog.textContent = batch.sent + ' / ' + batch.total + ' 요청 보냄' + failNote
+        + ' · 남은 ' + Math.max(batch.total - batch.sent, 0) + '회';
     } else if (batch.total){
-      prog.textContent = batch.done + ' / ' + batch.total + (batch.cancel ? ' 중단됨' : ' 완료');
+      if (batch.cancel){
+        prog.textContent = batch.sent + ' / ' + batch.total + ' 에서 중단' + failNote;
+      } else if (batch.failed){
+        prog.textContent = batch.total + '건 중 ' + ok + '건 요청 완료' + failNote + ' · 대기열에서 생성 중';
+      } else {
+        prog.textContent = ok + '건 요청 완료 · 대기열에서 생성 중';
+      }
     } else {
       prog.hidden = true; prog.textContent = '';
     }
@@ -3316,15 +3332,38 @@
     renderCats();       // renderCats 안에서 프롬프트·바·잠금 표기를 다시 그립니다
   }
 
+  /* 수동 생성 요청이 도는 중인지(버튼과 외부 호출이 함께 봅니다). */
+  function generateBusy(){
+    var btnGen = $('#btnGenerateBar');
+    return !!(btnGen && btnGen.disabled);
+  }
+
+  /* 배치 상태를 새로 세우고 첫 회차를 시작합니다(화면 버튼과 window.studio 가 함께 씁니다).
+     resolve 는 외부 호출이 결과를 받아 갈 때만 넘어옵니다. */
+  function beginBatch(n, resolve){
+    batch.running = true; batch.cancel = false; batch.total = n;
+    batch.sent = 0; batch.failed = 0; batch.streak = 0; batch.lastError = '';
+    batch.resolve = resolve || null;
+    if (batch.timer){ clearTimeout(batch.timer); batch.timer = null; }
+    updateBatchUi();
+    runBatchRound();
+  }
+
+  /* 진행 중인 배치를 '다음 회차 전에' 멈춥니다(이미 보내던 요청은 그대로 둡니다). */
+  function requestBatchStop(){
+    if (!batch.running) return false;
+    batch.cancel = true;
+    updateBatchUi();
+    return true;
+  }
+
   function startOrStopBatch(){
     if (batch.running){                 // 진행 중이면 중단
-      batch.cancel = true;
-      updateBatchUi();
-      toast('이번 회차가 끝나는 대로 멈출게요.');
+      requestBatchStop();
+      toast('보내던 요청까지만 보내고 멈출게요.');
       return;
     }
-    var btnGen = $('#btnGenerateBar');
-    if (btnGen && btnGen.disabled){
+    if (generateBusy()){
       toast('지금 생성 요청이 진행 중이에요. 끝난 뒤에 다시 눌러 주세요.');
       return;
     }
@@ -3334,74 +3373,84 @@
       renderPrompt();
       toast('직접 고친 문장 대신 옵션 조합으로 ' + n + '회 보냅니다.');
     }
-    batch.running = true; batch.cancel = false; batch.total = n; batch.done = 0;
-    if (batch.timer){ clearTimeout(batch.timer); batch.timer = null; }
-    updateBatchUi();
-    runBatchRound();
+    beginBatch(n, null);
   }
 
+  /* 한 회차: 랜덤 재선택 → 1장 요청을 보내기만 하고(완료를 기다리지 않음) 잠깐 쉬었다가 다음 회차로.
+     갤러리 완료를 기다리지 않으므로 20회라도 몇 초 안에 끝나고, 실제 생성은 서버가 대기열에서 이어서 합니다. */
   function runBatchRound(){
     batch.timer = null;
     if (!batch.running) return;
-    if (batch.cancel || batch.done >= batch.total){ finishBatch(); return; }
+    if (batch.cancel || batch.sent >= batch.total){ finishBatch(); return; }
     shuffleRandom();                 // 매 회 새 랜덤 선택
     updateBatchUi();
-    postGenerate(buildGenerateBody(1)).then(function(j){     // 회당 1장
-      mergeGalleryItems((j.items && j.items.length) ? j.items : [j.item]);
-      return waitForItemDone(j.item.id);
-    }).then(function(state){
-      if (state === 'timeout'){
-        batch.cancel = true;
-        return finishBatch(batch.done + 1 + '회차가 너무 오래 걸려 랜덤 배치를 멈췄어요.');
-      }
-      if (state === 'canceled'){ return finishBatch(); }
-      batch.done += 1;               // done·error·blocked 는 모두 그 회차가 끝난 것으로 봅니다
-      if (batch.cancel || batch.done >= batch.total){ return finishBatch(); }
-      updateBatchUi();
-      batch.timer = setTimeout(runBatchRound, 400);   // 앞 회차가 끝난 뒤 다음 회차
+    var round = batch.sent + 1;      // 이번 회차 번호(1부터)
+    postGenerate(buildGenerateBody(1, batchClientId(round))).then(function(j){     // 회당 1장
+      batch.sent += 1;               // 보낸 회차로 셉니다
+      batch.streak = 0;
+      try {
+        mergeGalleryItems((j.items && j.items.length) ? j.items : [j.item]);
+        extendBatchPoll();           // 서버가 이어서 만드는 동안 갤러리가 계속 채워지도록
+      } catch(e){}                   // 화면 갱신 오류는 회차 실패로 세지 않습니다
     }).catch(function(e){
-      batch.cancel = true;
-      finishBatch('랜덤 배치 ' + (batch.done + 1) + '회차에서 멈췄어요. '
-        + ((e && e.message) ? String(e.message).slice(0, 100) : '서버가 켜져 있는지 확인해 주세요.'));
+      batch.sent += 1;               // 거절·네트워크 오류도 시도한 회차로 세고 실패만 따로 셉니다
+      batch.failed += 1;
+      batch.streak += 1;
+      batch.lastError = (e && e.message) ? String(e.message).slice(0, 100)
+                                        : '서버가 켜져 있는지 확인해 주세요.';
+    }).then(function(){
+      if (batch.cancel || batch.sent >= batch.total){ return finishBatch(); }
+      if (batch.streak >= BATCH_FAIL_STREAK){
+        // 연속 실패 — 서버가 응답하지 않는 것으로 보고 남은 회차는 보내지 않습니다.
+        return finishBatch('요청이 ' + batch.streak + '회 연속 실패해 ' + batch.sent + ' / ' + batch.total
+          + '에서 멈췄어요. ' + (batch.lastError || '서버가 켜져 있는지 확인해 주세요.'));
+      }
+      updateBatchUi();
+      batch.timer = setTimeout(runBatchRound, batchGapMs());   // 잠깐 쉬었다가 다음 회차
     });
   }
 
   function finishBatch(message){
     if (batch.timer){ clearTimeout(batch.timer); batch.timer = null; }
-    var done = batch.done, total = batch.total, stopped = (batch.cancel && done < total);
+    var sent = batch.sent, total = batch.total, failed = batch.failed;
+    var ok = Math.max(sent - failed, 0);
+    var stopped = (sent < total);      // 취소·연속 실패로 남은 회차를 보내지 않았습니다
     batch.running = false;
     batch.cancel = stopped;
     updateBatchUi();
-    toast(message || (stopped
-      ? ('랜덤 배치를 ' + done + ' / ' + total + '에서 멈췄어요.')
-      : ('랜덤 배치 ' + done + '회를 모두 보냈어요. 갤러리에서 확인해 주세요.')));
+    var resolve = batch.resolve;
+    batch.resolve = null;
+    if (resolve){ resolve({ requested: total, sent: ok, failed: failed }); }
+    if (message){ toast(message); return; }
+    if (stopped){
+      toast('랜덤 배치를 ' + sent + ' / ' + total + '에서 멈췄어요. 보낸 ' + ok + '건은 서버가 이어서 만들어요.');
+      return;
+    }
+    toast((failed
+      ? '요청 ' + total + '건 중 ' + ok + '건을 보냈어요(실패 ' + failed + '건).'
+      : '요청 ' + total + '건을 모두 보냈어요.')
+      + ' 생성은 대기열에서 차례로 진행되고, 끝나면 갤러리에 채워집니다.');
   }
 
-  /* 한 회차가 끝날 때까지(완료·실패·차단) 갤러리를 살짝 확인합니다. */
-  function waitForItemDone(gid){
-    var started = Date.now();
-    return new Promise(function(resolve){
-      (function tick(){
-        if (batch.cancel) return resolve('canceled');
-        fetch('api/gallery?limit=20', { cache: 'no-store' })
-          .then(function(r){ return r.json(); })
-          .then(function(j){
-            var items = (j && Array.isArray(j.items)) ? j.items : [];
-            var it = null;
-            for (var i = 0; i < items.length; i++){ if (items[i].id === gid){ it = items[i]; break; } }
-            if (it && (it.status === 'done' || it.status === 'error' || it.status === 'blocked')){
-              mergeGalleryItems([it]);
-              return resolve(it.status);
-            }
-            if (Date.now() - started > BATCH_ITEM_TIMEOUT) return resolve('timeout');
-            setTimeout(tick, 2500);
-          })
-          .catch(function(){
-            if (Date.now() - started > BATCH_ITEM_TIMEOUT) return resolve('timeout');
-            setTimeout(tick, 3000);
-          });
-      })();
-    });
+  /* 회차 사이 간격(300~400ms). 앞 회차 응답을 기다리지 않고 이만큼만 쉬었다가 다음 회차를 보냅니다. */
+  function batchGapMs(){
+    return BATCH_GAP_MIN + Math.floor(Math.random() * (BATCH_GAP_MAX - BATCH_GAP_MIN + 1));
+  }
+
+  /* 회차마다 다른 client_id. 서버는 같은 client_id 의 pending 줄을 재사용하므로,
+     회차가 서로 줄을 덮어쓰지 않도록 회차 번호를 붙여 나눕니다(서버가 64자로 자르므로 그 안에서). */
+  function batchClientId(n){
+    return clientId.slice(0, 48) + '-b' + n;
+  }
+
+  /* 서버 대기열에 쌓인 장수만큼 갤러리 자동 새로고침(poll) 창을 늘려 둡니다.
+     앱을 켜 둔 채로 있으면 카드가 하나씩 사진으로 바뀌는 것을 그대로 보게 됩니다(최대 BATCH_POLL_MAX). */
+  function extendBatchPoll(){
+    var span = MAX_POLL_MS + Math.max(batch.total - 1, 0) * POLL_PER_IMAGE_MS;
+    var until = Date.now() + Math.min(span, BATCH_POLL_MAX);
+    if (until > pollForceUntil) pollForceUntil = until;
+    if (!pollStartAt) pollStartAt = Date.now();
+    syncPoll();
   }
 
   /* 갤러리 목록에 새 카드를 합치고(중복 제거) 갤러리 화면일 때만 다시 그립니다. */
@@ -3794,6 +3843,60 @@
     lbPlayUi();
   }
 
+  /* ══════════════ 외부 호출용(헤리) ══════════════ */
+  /* 화면 클릭 대신 함수를 직접 부르는 쪽(홈서버의 로컬 에이전트 '헤리')을 위한 작은 창구입니다.
+     버튼과 같은 내부 함수(shuffleRandom → postGenerate → runBatchRound)를 그대로 쓰므로 동작이 갈라지지 않습니다.
+     사용법은 같은 폴더의 HERMES.md, 실행 스크립트는 tools/random_batch.py 를 보세요. */
+
+  /* 외부에서 온 횟수를 1~99 정수로 보정합니다(규칙은 batchCountValue 와 같고, 화면의 횟수 칸은 건드리지 않습니다). */
+  function studioBatchCount(n){
+    var raw = (n === null || n === undefined) ? '' : String(n).trim();
+    var v = parseInt(raw, 10);
+    if (!raw || !/^[0-9]+$/.test(raw) || !(v >= 1)) return 1;
+    if (v > BATCH_MAX) return BATCH_MAX;
+    return v;
+  }
+
+  /* 랜덤 배치를 n회 시작하고, 다 보내면 {requested, sent, failed} 로 끝나는 Promise 를 돌려줍니다. */
+  function studioRandomBatch(n){
+    return new Promise(function(resolve, reject){
+      if (!window.studio.ready){
+        reject(new Error('앱이 아직 준비되지 않았습니다. window.studio.ready 가 true 가 될 때까지 기다려 주세요.'));
+        return;
+      }
+      if (batch.running){
+        reject(new Error('랜덤 배치가 이미 도는 중입니다. window.studio.stop() 으로 멈춘 뒤 다시 불러 주세요.'));
+        return;
+      }
+      if (generateBusy()){
+        reject(new Error('수동 생성 요청이 진행 중입니다. 끝난 뒤에 다시 불러 주세요.'));
+        return;
+      }
+      var total = studioBatchCount(n);
+      if (manualText !== null){
+        manualText = null;      // 회차마다 조합이 달라져야 하므로 자동 조합으로 되돌립니다
+        renderPrompt();
+      }
+      beginBatch(total, resolve);
+    });
+  }
+
+  window.studio = {
+    ready: false,
+    /* window.studio.randomBatch(20) → Promise<{requested:20, sent:18, failed:2}> */
+    randomBatch: function(n){ return studioRandomBatch(n); },
+    /* window.studio.stop() → {stopped, done, total} */
+    stop: function(){
+      var was = batch.running;
+      requestBatchStop();
+      return { stopped: was, done: batch.sent, total: batch.total };
+    },
+    /* window.studio.status() → {running, done, total, failed} */
+    status: function(){
+      return { running: batch.running, done: batch.sent, total: batch.total, failed: batch.failed };
+    }
+  };
+
   /* ══════════════ 시작 ══════════════ */
   function boot(){
     loadLocal();
@@ -3810,6 +3913,7 @@
       renderAll();
       syncPoll();
       switchTab(tab);
+      window.studio.ready = true;      // 칩 목록이 들어와 랜덤 재선택을 할 수 있는 상태
     }
     fetch('api/load', { cache: 'no-store' })
       .then(function(r){ return r.json(); })
@@ -3819,6 +3923,7 @@
         renderAll();
         syncPoll();
         switchTab(tab);
+        window.studio.ready = true;    // 화면과 외부 호출이 함께 쓸 준비 완료
       })
       .catch(function(){
         if (!pre){

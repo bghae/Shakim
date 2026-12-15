@@ -421,6 +421,46 @@ class GenerationTest(unittest.TestCase):
         self.assertEqual([p["seed"] for p in self.server.payloads[-2:]], [-1, -1])
 
     # ------------------------------------------------------------------
+    # 9-1. 회차를 연달아 보내기(랜덤 배치 개편) — 서버가 동시 요청을 받아 주는지
+    # ------------------------------------------------------------------
+    def test_repeated_requests_are_accepted_and_do_not_share_rows(self):
+        """랜덤 배치가 회차마다 다른 client_id 로 연달아 던질 수 있어야 합니다.
+
+        /api/generate 는 요청을 대기열에 넣고 바로 응답하므로(스레드 하나씩) 거절도, 줄 겹침도 없습니다.
+        """
+        ids = []
+        for i in range(5):
+            data = self.client.post("/api/generate", json={
+                "client_id": "cbatch-b%d" % (i + 1),
+                "options": {}, "prompt": "연속 %d" % (i + 1), "ref": {"id": "none"},
+                "model_type": "sdxl", "translator": "none", "count": 1,
+            }).get_json()
+            self.assertTrue(data["ok"], data)                     # 거절되지 않습니다
+            self.assertEqual(data["item"]["status"], "generating")   # 바로 돌려줍니다
+            ids.append(data["item"]["id"])
+        self.assertEqual(len(set(ids)), 5)                          # 회차마다 다른 줄
+        rows = [x for x in self.client.get("/api/gallery?limit=200").get_json()["items"]
+                if x["id"] in ids]
+        self.assertEqual(len(rows), 5)                              # 서로 덮어쓰지 않음
+        for gid in ids:
+            self.assertEqual(self._wait(gid)["status"], "done")
+
+    def test_same_client_id_reuses_a_pending_row_so_rounds_use_their_own(self):
+        """서버는 같은 client_id 의 pending 줄을 재사용합니다 — 배치가 회차마다 client_id 를 나누는 이유."""
+        def make(cid):
+            return self.client.post("/api/gallery", json={
+                "client_id": cid, "status": "pending", "options": {}, "prompt": "p",
+            }).get_json()["item"]
+
+        first = make("cdup")
+        second = make("cdup")
+        self.assertEqual(first["id"], second["id"])       # 같은 pending 줄을 고쳐 씀
+        other = make("cdup-b2")                            # 회차마다 다른 client_id
+        self.assertNotEqual(first["id"], other["id"])     # 새 줄
+        for gid in (first["id"], other["id"]):
+            self.client.post("/api/gallery/" + gid, json={"status": "done"})   # 뒤 테스트를 위해 정리
+
+    # ------------------------------------------------------------------
     # 8. 프리셋은 '저장'할 때만 목록에 추가
     # ------------------------------------------------------------------
     def test_seed_presets_are_examples_not_saved(self):
@@ -920,7 +960,7 @@ def js_function(name):
 
 
 class RandomBatchUiTest(unittest.TestCase):
-    """랜덤 배치: 랜덤 버튼 줄 맨 오른쪽 + 직접 입력 횟수 + 회당 1장 순차 + 진행 표시·중단."""
+    """랜덤 배치: 랜덤 버튼 줄 맨 오른쪽 + 직접 입력 횟수 + 회당 1장 연속 전송 + 진행 표시·중단."""
 
     @staticmethod
     def actions_row():
@@ -965,29 +1005,136 @@ class RandomBatchUiTest(unittest.TestCase):
 
     def test_entered_count_drives_progress_total_and_stop(self):
         start = js_function("startOrStopBatch")
-        self.assertIn("batchCountValue(true)", start)    # 직접 넣은 값을 그대로 씁니다
-        self.assertIn("batch.total = n", start)
+        self.assertIn("batchCountValue(true)", start)    # 화면에서 직접 넣은 값을 그대로 씁니다
+        self.assertIn("beginBatch(n, null)", start)      # 시작은 버튼과 외부 호출이 같은 함수로
+        self.assertIn("batch.total = n", js_function("beginBatch"))
         ui = js_function("updateBatchUi")
         self.assertIn("' / ' + batch.total", ui)        # n / N 진행 표시
-        self.assertIn("남은 ", ui)
-        self.assertIn("Math.max(batch.total - batch.done, 0)", ui)
+        self.assertIn("Math.max(batch.total - batch.sent, 0)", ui)
         self.assertIn("'중단'", ui)                      # 진행 중에는 같은 버튼이 중단
-        self.assertIn("batch.cancel = true", start)      # 중단은 횟수와 무관하게 동작
+        self.assertIn("requestBatchStop()", start)       # 중단은 횟수와 무관하게 동작
+        self.assertIn("batch.cancel = true", js_function("requestBatchStop"))
 
-    def test_each_round_reshuffles_then_requests_one_image_sequentially(self):
+    def test_progress_counts_requests_sent_not_images_generating(self):
+        ui = js_function("updateBatchUi")
+        self.assertIn("' 요청 보냄'", ui)                 # '생성 중'이 아니라 보낸 요청 수
+        self.assertNotIn("' 생성 중", ui)
+        self.assertIn("'건 요청 완료'", ui)              # 끝나면 사실대로 안내
+        self.assertIn("' · 대기열에서 생성 중'", ui)
+        self.assertIn("' · 실패 '", ui)                 # 실패한 요청은 따로 셉니다
+        self.assertIn("batch.sent - batch.failed", ui)
+
+    def test_stop_leaves_where_it_stopped(self):
+        ui = js_function("updateBatchUi")
+        self.assertIn("' 에서 중단'", ui)
+        done = js_function("finishBatch")
+        self.assertIn("'에서 멈췄어요", done)
+        self.assertIn("{ requested: total, sent: ok, failed: failed }", done)   # 외부 호출에 결과 전달
+
+    def test_each_round_reshuffles_then_sends_without_waiting(self):
         self.assertEqual(HTML_SCRIPT.count("function shuffleRandom("), 1, "랜덤 재선택은 한 곳에만")
         # 랜덤 버튼도 같은 재선택 함수를 씁니다(복붙 금지)
         self.assertRegex(HTML_SCRIPT,
                          r"\$\('#btnRandom'\)\.onclick = function\(\)\{\s*shuffleRandom\(\)")
         round_fn = js_function("runBatchRound")
+        self.assertIn("buildGenerateBody(1, batchClientId(round))", round_fn)   # 회당 1장
         self.assertLess(round_fn.index("shuffleRandom();"),
-                        round_fn.index("postGenerate(buildGenerateBody(1))"))
-        self.assertIn("buildGenerateBody(1)", round_fn)      # 회당 1장(장수 선택과 무관)
-        # 앞 회차가 끝난 뒤 다음 회차 — 기다린 다음에 예약합니다
-        self.assertLess(round_fn.index("waitForItemDone("),
-                        round_fn.index("setTimeout(runBatchRound"))
-        # 수동 생성과 같은 요청 본문 빌더를 재사용합니다
-        self.assertIn("buildGenerateBody(count)", js_function("onGenerate"))
+                        round_fn.index("buildGenerateBody(1, batchClientId(round))"))
+        # 완료 감시 없이 바로 다음 회차 — 갤러리 폴링·회차 타임아웃은 배치 경로에서 사라졌습니다
+        self.assertNotIn("waitForItemDone", HTML_SCRIPT)
+        self.assertNotIn("BATCH_ITEM_TIMEOUT", HTML_SCRIPT)
+        self.assertNotIn("api/gallery?limit=20", round_fn)
+        self.assertLess(round_fn.index("batchClientId(round)"),
+                        round_fn.index("setTimeout(runBatchRound, batchGapMs()"))
+        self.assertIn("mergeGalleryItems(", round_fn)      # 보낸 카드는 바로 갤러리로
+        self.assertIn("extendBatchPoll()", round_fn)
+
+    def test_rounds_are_only_a_few_hundred_ms_apart(self):
+        self.assertIn("var BATCH_GAP_MIN = 300", HTML_SCRIPT)
+        self.assertIn("var BATCH_GAP_MAX = 400", HTML_SCRIPT)
+        gap = js_function("batchGapMs")
+        self.assertIn("BATCH_GAP_MIN", gap)
+        self.assertIn("BATCH_GAP_MAX - BATCH_GAP_MIN", gap)
+
+    def test_each_round_uses_its_own_client_id(self):
+        body = js_function("buildGenerateBody")
+        self.assertIn("function buildGenerateBody(count, cid)", body)
+        self.assertIn("client_id: cid || clientId", body)     # 인자가 있으면 그 값을
+        cid = js_function("batchClientId")
+        self.assertIn("'-b' + n", cid)
+        self.assertIn("clientId.slice(0, 48)", cid)          # 서버가 64자로 자르므로 그 안에서
+        self.assertIn("buildGenerateBody(count)", js_function("onGenerate"))   # 수동 생성은 그대로
+
+    def test_failures_are_counted_and_a_streak_stops_the_loop(self):
+        round_fn = js_function("runBatchRound")
+        self.assertIn("batch.failed += 1", round_fn)
+        self.assertIn("batch.streak += 1", round_fn)
+        self.assertIn("BATCH_FAIL_STREAK", round_fn)
+        self.assertIn("var BATCH_FAIL_STREAK = 3", HTML_SCRIPT)
+        self.assertIn("batch.streak = 0", round_fn)           # 성공하면 연속 실패는 리셋
+
+
+class StudioGlobalApiTest(unittest.TestCase):
+    """헤리(로컬 에이전트)용 전역 창구: window.studio.ready / randomBatch / stop / status."""
+
+    def test_window_studio_exposes_the_four_entries(self):
+        api = js_function("studioRandomBatch")
+        self.assertIn("window.studio = {", HTML_SCRIPT)
+        self.assertIn("ready: false", HTML_SCRIPT)
+        self.assertIn("randomBatch: function(n){ return studioRandomBatch(n); }", HTML_SCRIPT)
+        self.assertIn("stop: function(){", HTML_SCRIPT)
+        self.assertIn("status: function(){", HTML_SCRIPT)
+        self.assertIn("function studioRandomBatch(n)", api)
+
+    def test_ready_flips_only_after_the_chip_list_is_loaded(self):
+        boot = js_function("boot")
+        self.assertEqual(boot.count("window.studio.ready = true"), 2)   # 미리 넣은 데이터 · api/load
+        first = boot.index("window.studio.ready = true")
+        self.assertLess(boot.rindex("renderAll();", 0, first), first)   # 칩 목록이 들어온 뒤
+        last = boot.rindex("window.studio.ready = true")
+        self.assertLess(boot.rindex("switchTab(tab);", 0, last), last)
+        self.assertLess(boot.rindex("applyData(j, !pre);", 0, last), last)
+
+    def test_random_batch_reuses_the_button_path_and_never_clicks(self):
+        api = js_function("studioRandomBatch")
+        self.assertNotIn(".click(", api)                 # 클릭 흉내 금지
+        self.assertIn("beginBatch(total, resolve)", api) # 버튼과 같은 시작 함수
+        self.assertIn("batch.running", api)              # 이미 돌고 있으면 거절
+        self.assertNotIn("$('#batchCount')", api)        # 화면 횟수 칸은 건드리지 않습니다
+        begin = js_function("beginBatch")
+        self.assertIn("runBatchRound()", begin)          # 버튼과 완전히 같은 경로
+
+    def test_arguments_are_validated_like_the_ui_without_touching_the_input(self):
+        count = js_function("studioBatchCount")
+        self.assertIn("/^[0-9]+$/", count)
+        self.assertIn("return 1", count)                 # 빈칸·0·음수·글자 → 1
+        self.assertIn("return BATCH_MAX", count)         # 100 이상 → 99
+        self.assertIn("BATCH_MAX", count)
+        self.assertNotIn("$('#batchCount')", count)
+        self.assertNotIn("el.value", count)
+
+    def test_stop_and_status_report_the_current_batch(self):
+        stop = HTML_SCRIPT[HTML_SCRIPT.index("stop: function(){"):]
+        stop = stop[:stop.index("}")]
+        self.assertIn("requestBatchStop()", stop)
+        self.assertIn("stopped: was", stop)
+        status = HTML_SCRIPT[HTML_SCRIPT.index("status: function(){"):]
+        status = status[:status.index("}")]
+        for key in ("running:", "done:", "total:", "failed:"):
+            self.assertIn(key, status)
+
+    def test_hermes_guide_and_script_exist(self):
+        guide = (ROOT / "HERMES.md").read_text(encoding="utf-8")
+        script = (ROOT / "tools" / "random_batch.py").read_text(encoding="utf-8")
+        self.assertIn("window.studio.randomBatch", guide)
+        self.assertIn("tools/random_batch.py", guide)
+        self.assertIn("127.0.0.1:5000", guide)
+        self.assertIn("launch_persistent_context", script)     # 저장된 설정(프로필)을 그대로
+        self.assertIn("--profile", script)
+        self.assertIn('CALL_JS = "n => window.studio.randomBatch(n)"', script)
+        self.assertIn("page.evaluate(CALL_JS, count)", script)  # 값은 인자로만(코드 문자열 조립 없음)
+        self.assertNotIn("randomBatch(%d)", script)
+        self.assertIn("context.close()", script)               # 예외가 나도 정상 종료
 
 
 class LightboxAutoplayUiTest(unittest.TestCase):
