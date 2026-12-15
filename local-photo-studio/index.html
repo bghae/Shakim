@@ -323,7 +323,10 @@
   .i2i-meta{ display:flex; align-items:center; gap:8px; flex-wrap:wrap;
     font-size:11.5px; color:var(--muted); min-height:16px; }
   .i2i-meta b{ color:var(--ink); font-weight:600; }
-  .i2i-srcgrid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(74px, 1fr)); gap:7px; }
+  /* 얼굴 참조 썸네일 그리드 — 스튜디오 Reference 와 같은 「사진 + 이름」 타일 */
+  .i2i-faces{ display:grid; grid-template-columns:repeat(auto-fill, minmax(72px, 1fr)); gap:7px;
+    margin-top:2px; }
+  .i2i-faces[hidden]{ display:none; }
   .i2i-thumb{ border:1px solid var(--line); background:var(--paper); border-radius:10px;
     padding:0; overflow:hidden; cursor:pointer; display:flex; flex-direction:column; min-width:0; }
   .i2i-thumb img{ width:100%; height:74px; object-fit:cover; display:block; background:var(--film); }
@@ -331,6 +334,17 @@
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-top:1px solid var(--line-soft); }
   .i2i-thumb.on{ border-color:var(--gold); box-shadow:0 0 0 2px var(--gold-soft); }
   .i2i-thumb.on span{ color:var(--ink); font-weight:600; }
+  .i2i-face-none, .i2i-face-add{ border:1px dashed var(--line); background:var(--paper);
+    border-radius:10px; min-height:97px; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:3px; padding:6px 4px; cursor:pointer; color:var(--muted);
+    font-family:inherit; font-size:10px; text-align:center; }
+  .i2i-face-none b{ font-family:var(--cond); font-size:14px; letter-spacing:.06em; color:var(--ink); }
+  .i2i-face-none span, .i2i-face-add span{ max-width:100%; white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; }
+  .i2i-face-none.on{ border-style:solid; border-color:var(--gold); background:var(--paper-2);
+    box-shadow:0 0 0 2px var(--gold-soft); color:var(--ink); font-weight:600; }
+  .i2i-face-add .plus{ font-size:18px; line-height:1; color:var(--gold); }
+  .i2i-face-add:active{ background:var(--paper-2); }
   .i2i-range{ display:flex; align-items:center; gap:10px; }
   .i2i-range input[type=range]{ flex:1; min-width:0; accent-color:var(--gold); height:22px; }
   .i2i-val{ font-family:var(--cond); font-size:17px; font-weight:600; color:var(--gold);
@@ -343,7 +357,7 @@
   .i2i-prompt:focus{ outline:2px solid var(--gold-soft); border-color:var(--gold); }
   .i2i-note{ margin:8px 1px 0; font-size:11px; color:var(--muted); line-height:1.5; }
   .i2i-note b{ color:var(--ink); font-weight:600; }
-  .i2i-srcgrid .i2i-note{ grid-column:1 / -1; }
+  .i2i-faces .i2i-note{ grid-column:1 / -1; margin:2px 1px 0; }
 
   /* bottom bar */
   .bar{ position:fixed; left:0; right:0; bottom:0; z-index:30; display:flex; gap:9px;
@@ -579,8 +593,6 @@
                 <button class="btn btn-sm btn-gold" id="i2iUpload" type="button">＋ 새 이미지 올리기</button>
                 <button class="btn btn-sm" id="i2iClearSrc" type="button">선택 해제</button>
               </div>
-              <span class="fieldlabel">참조 이미지(Reference)에서 고르기</span>
-              <div class="i2i-srcgrid" id="i2iRefGrid"></div>
               <p class="i2i-note">갤러리 사진은 갤러리에서 사진을 눌러 <b>img2img로 보내기</b> 로도 보낼 수 있어요.
                 그때는 그 사진의 프롬프트가 아래에 함께 채워집니다.</p>
             </div>
@@ -652,10 +664,11 @@
                   <option value="off">적용 안 함</option>
                 </select>
               </label>
-              <label class="gfield">
-                <span>ReActor 얼굴 참조 이미지</span>
-                <select id="i2iFaceRef"></select>
-              </label>
+              <div class="gfield">
+                <span>ReActor 얼굴 참조</span>
+                <div class="i2i-faces" id="i2iFaceGrid"></div>
+                <p class="i2i-note" id="i2iFaceNote"></p>
+              </div>
             </div>
             <details class="gmore" id="i2iMore">
               <summary>엔진 세부 설정<span class="gsum" id="i2iSum">1024×1024 · CFG 6 · 28 steps</span></summary>
@@ -1353,7 +1366,7 @@
         if (!j || !j.ok) throw new Error('fail');
         r.label = j.label;
         $('#rmTitle').textContent = j.label;
-        renderRefs(); renderPrompt();
+        renderRefs(); renderI2iFaceRefs(); renderPrompt();
         toast('이름을 바꿨어요.');
       })
       .catch(function(){ toast('이름을 저장하지 못했어요.'); });
@@ -1403,7 +1416,8 @@
         if (!j || !j.ok) throw new Error('fail');
         D.refs = D.refs.filter(function(x){ return x.id !== r.id; });
         if (refId === r.id) refId = 'none';
-        saveDraft(); renderRefs(); renderPrompt();
+        if (i2i.faceRef === r.id){ i2i.faceRef = 'none'; saveI2iCfg(); }
+        saveDraft(); renderRefs(); renderI2iFaceRefs(); renderPrompt();
         toast('참조 사진을 지웠어요.');
       })
       .catch(function(){ toast('지우지 못했어요. 잠시 뒤 다시 시도해 주세요.'); });
@@ -2583,48 +2597,62 @@
     });
   }
 
-  function renderI2iFaceRefs(){
-    var box = $('#i2iFaceRef');
-    if (!box) return;
-    box.textContent = '';
-    var list = [{ id:'none', label:'참조 없음 (TEXT)' }]
-      .concat(D.refs.filter(function(r){ return r.id !== 'none'; }));
-    var hit = false;
-    list.forEach(function(r){
-      var o = document.createElement('option');
-      o.value = r.id;
-      o.textContent = r.label || r.id;
-      if (r.id === i2i.faceRef){ o.selected = true; hit = true; }
-      box.appendChild(o);
-    });
-    if (!hit){ i2i.faceRef = 'none'; box.value = 'none'; }
+  // 얼굴 참조는 사진을 보고 터치해 고르는 썸네일 그리드입니다(스튜디오 Reference 와 같은 모양).
+  // 고른 사진을 다시 누르면 선택이 풀려 「얼굴 그대로」로 돌아갑니다.
+  function setI2iFaceRef(id){
+    i2i.faceRef = (id && id !== 'none') ? id : 'none';
+    saveI2iCfg();
+    renderI2iFaceRefs();
   }
 
-  function renderI2iRefs(){
-    var host = $('#i2iRefGrid');
+  function renderI2iFaceRefs(){
+    var host = $('#i2iFaceGrid');
     if (!host) return;
+    var note = $('#i2iFaceNote');
+    var off = (i2i.restore === 'off');
+    host.hidden = off;
     host.textContent = '';
-    var list = D.refs.filter(function(r){ return r.id !== 'none'; });
-    if (!list.length){
-      host.appendChild(el('p', 'i2i-note', '참조 이미지가 없어요. 스튜디오의 Reference에서 사진을 올리면 여기에 나타납니다.'));
-      return;
+    var chosen = D.refs.filter(function(r){ return r.id === i2i.faceRef; })[0] || null;
+    if (!chosen && i2i.faceRef !== 'none'){ i2i.faceRef = 'none'; saveI2iCfg(); }
+    if (note){
+      note.textContent = off
+        ? 'ReActor 얼굴 교체가 「적용 안 함」이라 얼굴 참조를 쓰지 않아요. 위에서 None·CodeFormer 를 고르면 사진을 고를 수 있어요.'
+        : (chosen
+            ? ('「' + (chosen.label || '사진') + '」 얼굴로 얹어요. 같은 사진을 다시 누르면 선택이 풀립니다.')
+            : '얼굴 사진을 눌러 고르면 그 얼굴을 얹어요. 지금은 밑그림의 얼굴을 그대로 둡니다.');
     }
-    list.forEach(function(r){
-      var on = !!(i2i.source && i2i.source.kind === 'ref' && i2i.source.id === r.id);
+    if (off) return;
+
+    var noneBtn = el('button', 'i2i-face-none' + (chosen ? '' : ' on'));
+    noneBtn.type = 'button';
+    noneBtn.title = '얼굴 교체 없이 밑그림 얼굴 그대로';
+    noneBtn.appendChild(el('b', null, 'TEXT'));
+    noneBtn.appendChild(el('span', null, '얼굴 그대로'));
+    noneBtn.onclick = function(){ setI2iFaceRef('none'); };
+    host.appendChild(noneBtn);
+
+    D.refs.filter(function(r){ return r.id !== 'none'; }).forEach(function(r){
+      var on = !!(chosen && chosen.id === r.id);
       var b = el('button', 'i2i-thumb' + (on ? ' on' : ''));
       b.type = 'button';
-      b.title = (r.label || '사진') + ' 을(를) 밑그림으로';
+      b.title = (r.label || '사진') + (on ? ' 선택 해제' : ' 을(를) 얼굴 참조로');
       var img = el('img');
       img.src = r.url;
-      img.alt = r.label || '밑그림';
+      img.alt = r.label || '얼굴 참조';
       img.loading = 'lazy';
       b.appendChild(img);
       b.appendChild(el('span', null, r.label || '사진'));
-      b.onclick = function(){
-        setI2iSource({ kind:'ref', id:r.id, label:r.label, url:r.url || null, file:r.file || null });
-      };
+      b.onclick = function(){ setI2iFaceRef(on ? 'none' : r.id); };
       host.appendChild(b);
     });
+
+    var add = el('button', 'i2i-face-add');
+    add.type = 'button';
+    add.title = '얼굴 사진 올리기';
+    add.appendChild(el('span', 'plus', '＋'));
+    add.appendChild(el('span', null, '사진 올리기'));
+    add.onclick = function(){ $('#fileAdd').click(); };
+    host.appendChild(add);
   }
 
   function renderI2iMeta(){
@@ -2668,7 +2696,6 @@
   function renderI2i(){
     renderI2iPreview();
     renderI2iMeta();
-    renderI2iRefs();
     applyI2iToInputs();
     var ta = $('#i2iPrompt');
     if (ta && document.activeElement !== ta) ta.value = i2i.prompt || '';
@@ -2707,7 +2734,6 @@
     saveI2iCfg();
     renderI2iPreview();
     renderI2iMeta();
-    renderI2iRefs();
     renderI2iBar();
     if (!quiet){
       toast(i2i.source
@@ -2793,9 +2819,11 @@
     var tr = $('#i2iTranslator');
     if (tr) tr.onchange = function(){ i2i.translator = tr.value; saveI2iCfg(); };
     var rs = $('#i2iRestore');
-    if (rs) rs.onchange = function(){ i2i.restore = rs.value; saveI2iCfg(); };
-    var fr = $('#i2iFaceRef');
-    if (fr) fr.onchange = function(){ i2i.faceRef = fr.value; saveI2iCfg(); };
+    if (rs) rs.onchange = function(){
+      i2i.restore = rs.value;
+      saveI2iCfg();
+      renderI2iFaceRefs();
+    };
 
     var sz = $('#i2iSize');
     if (sz) sz.onchange = function(){
@@ -3236,7 +3264,7 @@
         D.refs.push(j.item);
         refId = j.item.id;
         saveDraft();
-        renderRefs(); renderI2iRefs(); renderPrompt();
+        renderRefs(); renderI2iFaceRefs(); renderPrompt();
         toast('참조 이미지로 추가했어요.');
       });
     }).catch(function(){
@@ -3283,7 +3311,7 @@
   function renderAll(){
     renderCats();
     renderRefs();
-    renderI2iRefs();
+    renderI2iFaceRefs();
     if (tab === 'img2img') renderI2i();
     if (tab === 'presets') renderPresets();
     if (tab === 'gallery') renderGallery();
