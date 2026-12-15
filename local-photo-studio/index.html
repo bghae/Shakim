@@ -259,9 +259,11 @@
   .gframe{ position:relative; aspect-ratio:3/4; background:var(--film); cursor:pointer; }
   .gframe img{ width:100%; height:100%; object-fit:cover; display:block; transition:transform .2s ease; }
   .gframe:hover img{ transform:scale(1.02); }
-  .gzoom{ position:absolute; right:6px; bottom:6px; width:26px; height:26px; border-radius:50%;
-    background:rgba(0,0,0,.55); color:#F6EFE2; display:flex; align-items:center; justify-content:center;
-    font-size:12px; backdrop-filter:blur(4px); pointer-events:none; }
+  /* 카드 우측 하단: 생성 방식 배지(T2I = 글로 새로 그리기, I2I = 밑그림 변형). 사진을 가리지 않게 작게 둔다. */
+  .gmode{ position:absolute; right:6px; bottom:6px; font-family:var(--cond); font-size:10.5px;
+    font-weight:700; letter-spacing:.08em; line-height:1; padding:4px 7px 3px; border-radius:999px;
+    background:rgba(0,0,0,.55); color:#F6EFE2; backdrop-filter:blur(4px); pointer-events:none; }
+  .gmode.i2i{ background:rgba(168,123,54,.92); color:#FFF7E8; }
   .gframe::after{ content:""; position:absolute; left:0; right:0; top:0; height:8px;
     background-image:repeating-linear-gradient(90deg, rgba(255,255,255,.32) 0 5px, transparent 5px 13px);
     opacity:.45; pointer-events:none; }
@@ -1882,9 +1884,9 @@
     if (!g || !g.image) return;
     lbActiveItem = g;
     updateLightboxNav();
-    $('#lbTitle').textContent = g.title || '사진 확대';
+    $('#lbTitle').textContent = galleryTitle(g) || '사진 확대';
     $('#lbImg').src = g.image;
-    $('#lbImg').alt = g.title || '확대 사진';
+    $('#lbImg').alt = galleryTitle(g) || '확대 사진';
     var hasEn = !!(g.english_prompt && g.english_prompt.trim());
     var tabEn = $('#lbTabEn');
     tabEn.hidden = !hasEn;
@@ -1912,7 +1914,8 @@
     }
     renderLbPrompt();
     var refLabel = (g.ref && g.ref.label) ? g.ref.label : '참조 없음';
-    $('#lbMeta').textContent = refLabel + ' · ' + fmtDate(g.created_at);
+    $('#lbMeta').textContent = (galleryMode(g) === 'i2i' ? 'I2I' : 'T2I') + ' · '
+      + refLabel + ' · ' + fmtDate(g.created_at);
     $('#lbCopy').onclick = function(){
       var txt = (activeTab === 'en' && hasEn) ? (g.english_prompt || '') : (g.prompt || '');
       if (!txt){ toast('복사할 프롬프트가 없어요.'); return; }
@@ -1945,7 +1948,7 @@
       }
     };
     $('#lbShare').onclick = function(){
-      downloadImage($('#lbImg'), g.image, (g.title || g.id || 'studio'));
+      downloadImage($('#lbImg'), g.image, (galleryTitle(g) || g.id || 'studio'));
     };
     $('#lbToI2i').onclick = function(){ sendToI2i(g); };
     $('#lbRemix').onclick = function(){
@@ -1964,6 +1967,22 @@
   }
 
   /* ══════════════ 렌더: 갤러리 ══════════════ */
+  /* 생성 방식: 백엔드가 주는 mode('t2i'|'i2i')를 쓰고, 없으면 예전처럼 제목·메모의 'img2img' 로 알아냅니다. */
+  function galleryMode(g){
+    var m = (g && g.mode) ? String(g.mode).toLowerCase() : '';
+    if (m === 'i2i' || m === 't2i') return m;
+    var memo = (g && g.memo) ? String(g.memo).trim().toLowerCase() : '';
+    var title = (g && g.title) ? String(g.title).trim().toLowerCase() : '';
+    if (memo.indexOf('img2img') === 0 || title.indexOf('img2img') === 0) return 'i2i';
+    return 't2i';
+  }
+
+  /* 예전 img2img 카드 제목의 앞머리 'img2img · ' 는 화면에서만 덜어 냅니다(저장값은 그대로). */
+  function galleryTitle(g){
+    var t = (g && g.title) ? String(g.title) : '';
+    return t.replace(/^\s*img2img\s*(?:[·:ㆍ|-]\s*)?/i, '').trim();
+  }
+
   function statusLabel(s){
     if (s === 'pending') return '생성 대기';
     if (s === 'generating') return '생성 중';
@@ -2028,10 +2047,9 @@
     if (g.image){
       var img = el('img');
       img.src = g.image;
-      img.alt = g.title || '생성 이미지';
+      img.alt = galleryTitle(g) || '생성 이미지';
       img.loading = 'lazy';
       frame.appendChild(img);
-      frame.appendChild(el('span', 'gzoom', '🔍'));
       frame.onclick = function(e){
         if (e.target.closest('.fav')) return;
         openLightbox(g);
@@ -2061,6 +2079,12 @@
     var badge = el('span', 'gbadge' + badgeCls, statusLabel(g.status));
     frame.appendChild(badge);
 
+    // 생성 방식 배지: 돋보기 아이콘 대신 T2I / I2I (백엔드 mode, 없으면 제목·메모로 추정)
+    var isI2i = galleryMode(g) === 'i2i';
+    var modeBadge = el('span', 'gmode' + (isI2i ? ' i2i' : ''), isI2i ? 'I2I' : 'T2I');
+    modeBadge.title = isI2i ? 'I2I — 밑그림을 변형해 만든 사진' : 'T2I — 글로 새로 그린 사진';
+    frame.appendChild(modeBadge);
+
     var fav = el('button', 'fav' + (g.favorite ? ' on' : ''), g.favorite ? '★' : '☆');
     fav.type = 'button';
     fav.title = '즐겨찾기';
@@ -2071,7 +2095,7 @@
     card.appendChild(frame);
 
     var body = el('div', 'gbody');
-    body.appendChild(el('h4', 'gtitle', g.title || '제목 없음'));
+    body.appendChild(el('h4', 'gtitle', galleryTitle(g) || '제목 없음'));
     body.appendChild(el('p', 'gprompt', g.prompt || ''));
     if (g.english_prompt && g.english_prompt.trim()){
       var det = document.createElement('details');
@@ -2145,7 +2169,7 @@
     var wrap = el('div', 'editbox');
     wrap.appendChild(el('label', 'fieldlabel', '제목'));
     var tIn = el('input');
-    tIn.type = 'text'; tIn.value = g.title || ''; tIn.maxLength = 80;
+    tIn.type = 'text'; tIn.value = galleryTitle(g); tIn.maxLength = 80;
     tIn.setAttribute('aria-label', '갤러리 제목');
     wrap.appendChild(tIn);
 
@@ -2745,7 +2769,7 @@
   // 갤러리에서 고른 사진을 밑그림으로 보내고, 그때 프롬프트도 채운다.
   function sendToI2i(g){
     if (!g || !g.image) return;
-    i2i.source = { kind:'gallery', id:g.id, label:g.title || '갤러리 사진', url:g.image };
+    i2i.source = { kind:'gallery', id:g.id, label:galleryTitle(g) || '갤러리 사진', url:g.image };
     var kr = (g.prompt || '').trim();
     var en = (g.english_prompt || '').trim();
     var note = '';

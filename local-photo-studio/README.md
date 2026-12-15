@@ -242,7 +242,7 @@ journalctl --user -u local-photo-studio -f
 | **Reference** | 참조 이미지 선택. `참조 없음` 이 아니면 ReActor가 얼굴을 얹습니다. `+` 로 내 사진을 올릴 수 있습니다. |
 | **프리셋** | **`현재 조합을 프리셋으로 저장`을 눌러 저장한 것만** 목록에 쌓입니다. 첫 실행에 깔리는 6개는 `예시` 묶음으로 따로 보입니다(지워지지 않음). |
 | **img2img** | 밑그림 이미지를 골라(새로 올리기 / 갤러리의 **img2img로 보내기**) **변형 강도(0.05~0.95)** 만큼 다시 그립니다. 모델·ReActor·엔진 설정·장수(1~8장)는 하단 바까지 스튜디오와 같습니다. ReActor **얼굴 참조**는 사진 썸네일을 눌러 고릅니다. 아래 **4-2** |
-| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**. |
+| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 카드 오른쪽 아래 **`T2I` / `I2I`** 배지로 글로 새로 그린 사진인지 밑그림에서 변형한 사진인지 한눈에 구분합니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**. |
 | **하단 바** | 맨 앞의 **1~8장** 선택으로 같은 프롬프트를 여러 장 만들 수 있습니다(번역은 1회만). |
 
 하단의 **생성 요청** 을 누르면 끝입니다. 채팅이 아니라 이 앱이 직접 데스크톱 Forge를 부릅니다.
@@ -293,6 +293,13 @@ ReActor 얼굴 교체가 **`적용 안 함`** 이면 그리드가 접히고 안�
 하단 바에서 **1~8장**을 고르고 **img2img 생성 요청** 을 누르면, 스튜디오와 똑같이 갤러리에 `생성 중` 카드가
 생기고 끝나는 대로 사진으로 바뀝니다. 번역·Forge 확인은 장수와 상관없이 **한 번만** 하고, 시드를 고정하면
 장마다 1씩 올려 서로 다른 장을 만듭니다. 결과 카드의 메모에는 `img2img (강도 0.50) · SDXL · …` 처럼 남습니다.
+제목에는 `img2img` 를 붙이지 않고 프롬프트(또는 직접 정한 제목)를 그대로 씁니다.
+
+**`T2I` / `I2I` 배지** — 갤러리 카드 오른쪽 아래(예전 돋보기 아이콘 자리)에 생성 방식이 표시됩니다.
+`T2I` 는 스튜디오에서 글로 새로 그린 사진, `I2I` 는 img2img 탭에서 밑그림을 변형한 사진입니다(금색 톤).
+백엔드는 갤러리 항목마다 `mode: "t2i" | "i2i"` 를 주고, 이 칼럼이 없던 시절의 줄(제목이 `img2img · …`)
+도 `I2I` 로 읽습니다(앱을 열 때 `mode` 칼럼이 자동으로 붙고, 제목·메모를 보고 채웁니다).
+예전 제목의 앞머리 `img2img · ` 는 화면에서만 덜어 내고 저장값은 그대로 둡니다(제목을 수정해 저장하면 정리됩니다).
 
 ---
 
@@ -319,7 +326,7 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | GET | `/` | 화면(index.html) |
 | GET | `/assets/<name>` | 기본 참조·씨앗 사진 |
 | GET | `/api/load` | 칩 카탈로그·프리셋·갤러리·참조 목록 한 번에 |
-| GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `generating`/`done`/`error` |
+| GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `generating`/`done`/`error`, `mode`: `t2i`(글로 새로 그리기)/`i2i`(밑그림 변형) |
 | POST | `/api/generate` | `{options, prompt, ref, model_type, translator, restore_face, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings}` |
 | POST | `/api/img2img` | `{prompt, source, ref, model_type, translator, restore_face, size, denoising_strength, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings, source}` |
 | GET | `/api/status` | Forge 연결·ReActor·번역 키 상태, 모델별 기본 생성값 |
@@ -372,6 +379,8 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 - `size`: `auto`(밑그림 비율 자동, 기본) 또는 `832x1216` 같은 고정 크기.
 - `denoising_strength`: 0.05~0.95, 0.05 단위로 보정(기본 0.50).
 - 결과는 `/api/generate` 와 같은 `gallery` 테이블에 쌓이고, 메모에 `img2img (강도 0.35)` 가 남습니다.
+  카드 `title` 에는 `img2img` 접두어를 붙이지 않으며(프롬프트 기반 제목), 응답의 `item`/`items` 에 `mode: "i2i"` 가 들어갑니다.
+  `/api/generate` 로 만든 카드는 `mode: "t2i"` 입니다. 이 값으로 갤러리 카드가 `T2I` / `I2I` 배지를 그립니다.
 
 ---
 

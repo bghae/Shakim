@@ -680,6 +680,118 @@ class GenerationTest(unittest.TestCase):
         self.assertEqual(item["status"], "error")
         self.assertIn("img2img", item["memo"])
 
+    # ------------------------------------------------------------------
+    # 갤러리 생성 방식 표시 — 카드의 T2I / I2I 배지
+    # ------------------------------------------------------------------
+    def test_img2img_card_has_no_title_prefix_and_mode_is_i2i(self):
+        prompt = "카페 창가에 앉은 여성, 노을 조명으로"
+        data = self._img2img(prompt=prompt)
+        self.assertEqual(data["item"]["title"], prompt)          # 제목에 img2img 를 붙이지 않는다
+        self.assertEqual(data["item"]["mode"], "i2i")
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["title"], prompt)
+        self.assertEqual(item["mode"], "i2i")
+        self.assertIn("img2img (강도 0.50)", item["memo"])       # 강도 같은 정보는 메모에 남는다
+
+        # 제목을 따로 보내면 그 제목을 그대로 쓰고, 앞에 img2img 를 덧붙이지 않는다
+        named = self._img2img(title="노을 변주")
+        self._wait(named["item"]["id"])
+        self.assertEqual(named["item"]["title"], "노을 변주")
+        self.assertEqual(named["item"]["mode"], "i2i")
+
+        # 갤러리 목록 API 도 같은 mode 를 준다
+        payload = self.client.get("/api/gallery?limit=200").get_json()
+        row = next(x for x in payload["items"] if x["id"] == item["id"])
+        self.assertEqual(row["mode"], "i2i")
+
+    def test_img2img_batch_titles_keep_numbering_without_prefix(self):
+        data = self._img2img(prompt="노을 조명으로", count=2)
+        for idx, it in enumerate(data["items"], start=1):
+            self.assertEqual(it["title"], "노을 조명으로 (%d/2)" % idx)
+            self.assertEqual(it["mode"], "i2i")
+        for it in data["items"]:
+            self.assertEqual(self._wait(it["id"])["status"], "done")
+
+    def test_txt2img_card_mode_is_t2i(self):
+        data = self.client.post("/api/generate", json={
+            "options": {"bg": ["bg-03"]}, "prompt": "아침 창가의 여성",
+            "ref": {"id": "none", "label": "참조 없음"}, "model_type": "sdxl",
+            "translator": "nim", "restore_face": "None"}).get_json()
+        self.assertEqual(data["item"]["mode"], "t2i")
+        self.assertNotIn("img2img", data["item"]["title"])
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["mode"], "t2i")
+
+    def test_legacy_img2img_rows_are_recognized(self):
+        """mode 칼럼이 없던 때 저장된 줄(NULL)도 제목·메모의 img2img 로 I2I 로 읽어야 한다."""
+        conn = studio_app.db()
+        try:
+            stamp = "2026-12-01T10:00:00+09:00"
+            for gid, title, memo in (
+                    ("g_legacy_i2i", "img2img · 옛 카드", "img2img (강도 0.40) · SDXL"),
+                    ("g_legacy_i2i_b", "img2img 변형", ""),
+                    ("g_legacy_t2i", "홈웨어 소파 스냅", "SDXL · NIM · ReActor 없음")):
+                conn.execute(
+                    "INSERT OR REPLACE INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
+                    "options,prompt,created_at,updated_at,mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
+                    (gid, "", title, memo, "done", 0, None, None, "{}", "", stamp, stamp))
+            conn.commit()
+        finally:
+            conn.close()
+        try:
+            rows = {x["id"]: x for x in self.client.get("/api/gallery?limit=200").get_json()["items"]}
+            self.assertEqual(rows["g_legacy_i2i"]["mode"], "i2i")
+            self.assertEqual(rows["g_legacy_i2i_b"]["mode"], "i2i")
+            self.assertEqual(rows["g_legacy_t2i"]["mode"], "t2i")
+            self.assertEqual(rows["g_01"]["mode"], "t2i")      # 처음 깔리는 예시 사진
+        finally:
+            conn = studio_app.db()
+            try:
+                conn.execute("DELETE FROM gallery WHERE id LIKE 'g_legacy_%'")
+                conn.commit()
+            finally:
+                conn.close()
+
+    def test_init_db_adds_mode_column_and_backfills_old_rows(self):
+        """mode 칼럼이 없는 예전 DB 를 열면 칼럼이 붙고, 옛 img2img 줄이 i2i 로 채워진다."""
+        import sqlite3
+        old_path = studio_app.DB_PATH
+        path = os.path.join(tempfile.mkdtemp(prefix="lps-legacy-db-"), "studio.db")
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            "CREATE TABLE gallery (id TEXT PRIMARY KEY, client_id TEXT, title TEXT, memo TEXT,"
+            " status TEXT, favorite INTEGER DEFAULT 0, image TEXT, ref TEXT, options TEXT,"
+            " prompt TEXT, created_at TEXT, updated_at TEXT);"
+            "INSERT INTO gallery(id,title,memo,status) VALUES"
+            "('g_old_i2i','img2img · 옛 카드','img2img (강도 0.40) · SDXL','done'),"
+            "('g_old_t2i','홈웨어 소파 스냅','SDXL · NIM','done');")
+        conn.commit()
+        conn.close()
+        try:
+            studio_app.DB_PATH = path
+            studio_app.init_db()
+            conn = studio_app.db()
+            try:
+                modes = {r["id"]: r["mode"] for r in conn.execute("SELECT id, mode FROM gallery")}
+            finally:
+                conn.close()
+        finally:
+            studio_app.DB_PATH = old_path
+        self.assertEqual(modes, {"g_old_i2i": "i2i", "g_old_t2i": "t2i"})
+
+
+class GalleryModeUnitTest(unittest.TestCase):
+    """gallery_mode()/gallery_json() 의 생성 방식 판별(서버 없이)."""
+
+    def test_explicit_mode_wins_then_legacy_title_and_memo(self):
+        mode = studio_app.gallery_mode
+        self.assertEqual(mode({"mode": "i2i", "title": "홈웨어", "memo": ""}), "i2i")
+        self.assertEqual(mode({"mode": "T2I", "title": "img2img · 옛 카드", "memo": ""}), "t2i")
+        self.assertEqual(mode({"mode": None, "title": "img2img · 옛 카드", "memo": ""}), "i2i")
+        self.assertEqual(mode({"mode": "", "title": "홈웨어", "memo": "img2img (강도 0.40)"}), "i2i")
+        self.assertEqual(mode({"title": "홈웨어", "memo": "SDXL · NIM"}), "t2i")   # mode 칼럼이 없던 DB
+        self.assertEqual(mode({"title": "홈웨어", "memo": ""}), "t2i")
+
 
 class Img2ImgUnitTest(unittest.TestCase):
     """img2img 페이로드·밑그림 비율 계산 단위 테스트(서버 없이)."""

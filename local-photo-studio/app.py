@@ -299,7 +299,8 @@ def init_db():
         CREATE TABLE IF NOT EXISTS gallery (
             id TEXT PRIMARY KEY, client_id TEXT, title TEXT, memo TEXT,
             status TEXT, favorite INTEGER DEFAULT 0, image TEXT, ref TEXT,
-            options TEXT, prompt TEXT, english_prompt TEXT, created_at TEXT, updated_at TEXT);
+            options TEXT, prompt TEXT, english_prompt TEXT, mode TEXT,
+            created_at TEXT, updated_at TEXT);
         CREATE TABLE IF NOT EXISTS refs (
             id TEXT PRIMARY KEY, label TEXT, file TEXT,
             created_at TEXT);
@@ -307,6 +308,15 @@ def init_db():
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(gallery)").fetchall()]
         if "english_prompt" not in cols:
             conn.execute("ALTER TABLE gallery ADD COLUMN english_prompt TEXT")
+        if "mode" not in cols:
+            # mode: 't2i'(글로 새로 그리기) / 'i2i'(밑그림 변형). 갤러리 카드의 T2I·I2I 배지가 이 값을 씁니다.
+            conn.execute("ALTER TABLE gallery ADD COLUMN mode TEXT")
+            # 예전 줄은 제목·메모가 'img2img' 로 시작하는지로 생성 방식을 알아냅니다
+            # (img2img 로 만든 카드는 제목이 'img2img · …', 메모가 'img2img (강도 …)' 였습니다).
+            conn.execute(
+                "UPDATE gallery SET mode=CASE WHEN lower(trim(coalesce(memo, ''))) LIKE 'img2img%' "
+                "OR lower(trim(coalesce(title, ''))) LIKE 'img2img%' THEN 'i2i' ELSE 't2i' END "
+                "WHERE mode IS NULL")
         pcols = [r["name"] for r in conn.execute("PRAGMA table_info(presets)").fetchall()]
         if "saved" not in pcols:
             # saved=1: 사용자가 '프리셋으로 저장'을 눌러 만든 프리셋, saved=0: 첫 실행에 넣어 둔 예시
@@ -517,10 +527,27 @@ def refs_list(conn):
     return out
 
 
+def gallery_mode(row):
+    """갤러리 줄의 생성 방식: 'i2i'(밑그림 변형) 또는 't2i'(글로 새로 그리기).
+
+    mode 칼럼이 생기기 전에 저장된 줄은 제목·메모가 'img2img' 로 시작하는지로 판별합니다.
+    """
+    keys = row.keys()
+    mode = (row["mode"] or "").strip().lower() if "mode" in keys else ""
+    if mode in ("i2i", "t2i"):
+        return mode
+    memo = (row["memo"] or "").strip().lower()
+    title = (row["title"] or "").strip().lower()
+    if memo.startswith("img2img") or title.startswith("img2img"):
+        return "i2i"
+    return "t2i"
+
+
 def gallery_json(row):
     return {
         "id": row["id"],
         "title": row["title"] or "",
+        "mode": gallery_mode(row),
         "memo": row["memo"] or "",
         "status": row["status"] or "done",
         "favorite": bool(row["favorite"]),
@@ -773,6 +800,9 @@ def api_gallery_create():
     ref = body.get("ref")
     status = body.get("status") or "done"
     client_id = (body.get("client_id") or "")[:64]
+    mode = (body.get("mode") or "t2i").strip().lower()
+    if mode not in ("t2i", "i2i"):
+        mode = "t2i"
     conn = db()
     try:
         cat = catalog(conn)
@@ -783,9 +813,9 @@ def api_gallery_create():
                 "ORDER BY created_at DESC LIMIT 1", (client_id,)).fetchone()
             if row:
                 conn.execute(
-                    "UPDATE gallery SET options=?, prompt=?, ref=?, updated_at=? WHERE id=?",
+                    "UPDATE gallery SET options=?, prompt=?, ref=?, mode=?, updated_at=? WHERE id=?",
                     (json.dumps(options, ensure_ascii=False), prompt,
-                     json.dumps(ref, ensure_ascii=False) if ref else None, now, row["id"]))
+                     json.dumps(ref, ensure_ascii=False) if ref else None, mode, now, row["id"]))
                 conn.commit()
                 out = conn.execute("SELECT * FROM gallery WHERE id=?", (row["id"],)).fetchone()
                 return jsonify(ok=True, item=gallery_json(out))
@@ -811,11 +841,11 @@ def api_gallery_create():
         created = now
         conn.execute(
             "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,options,prompt,"
-            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "created_at,updated_at,mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (gid, client_id, title, (body.get("memo") or "")[:1000], status,
              1 if body.get("favorite") else 0, image,
              json.dumps(ref, ensure_ascii=False) if ref else None,
-             json.dumps(options, ensure_ascii=False), prompt, created, now))
+             json.dumps(options, ensure_ascii=False), prompt, created, now, mode))
         conn.commit()
         row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
         return jsonify(ok=True, item=gallery_json(row))
@@ -1722,10 +1752,10 @@ def api_generate():
             stamp = (base_dt - timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%S+09:00")
             conn.execute(
                 "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
-                "options,prompt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "options,prompt,created_at,updated_at,mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (gid, client_id, title, memo, "generating", 0, None,
                  json.dumps(ref, ensure_ascii=False) if ref else None,
-                 json.dumps(options, ensure_ascii=False), prompt, stamp, stamp))
+                 json.dumps(options, ensure_ascii=False), prompt, stamp, stamp, "t2i"))
             gids.append(gid)
             items.append(gallery_json(conn.execute(
                 "SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()))
@@ -1792,7 +1822,8 @@ def api_img2img_create():
 
     title = (body.get("title") or "").strip()[:80]
     if not title:
-        title = ("img2img · " + prompt)[:40] if prompt else "img2img 변형"
+        # 제목에 'img2img' 를 붙이지 않습니다. 생성 방식은 mode 칼럼(갤러리 카드의 I2I 배지)으로 보입니다.
+        title = prompt[:40].strip() if prompt else "밑그림 변형"
 
     memo = "img2img (강도 %.2f) · %s · %s · ReActor %s" % (
         strength,
@@ -1815,10 +1846,10 @@ def api_img2img_create():
             stamp = (base_dt - timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%S+09:00")
             conn.execute(
                 "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
-                "options,prompt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "options,prompt,created_at,updated_at,mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (gid, client_id, row_title, memo, "generating", 0, None,
                  json.dumps(ref, ensure_ascii=False) if ref else None,
-                 json.dumps({}, ensure_ascii=False), prompt, stamp, stamp))
+                 json.dumps({}, ensure_ascii=False), prompt, stamp, stamp, "i2i"))
             gids.append(gid)
             items.append(gallery_json(conn.execute(
                 "SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()))
