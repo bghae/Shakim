@@ -7,7 +7,7 @@ Windows 노트북에서 단독으로 돌면서, 데스크톱 PC의 WebUI Forge
 - 프롬프트 칩 카탈로그 / 프리셋 / 갤러리 / 참조 이미지를 보관한다(원래 미니앱과 같은 DB).
 - 이미지는 DB에 넣지 않고 데이터 폴더의 파일로 두고 `api/image/<name>`으로 내보낸다.
 - `POST /api/generate` 는 갤러리에 `generating` 줄을 먼저 만들고 바로 돌려준 뒤,
-  백그라운드 스레드에서 번역 → Forge txt2img → 결과 저장 → `done`(또는 `error`) 로 마무리한다.
+  대기열 워커(기본 1개, GENERATION_WORKERS)에서 번역 → Forge txt2img → 결과 저장 → `done`(또는 `error`) 로 마무리한다.
   화면은 갤러리를 3초마다 훑어(poll) 상태가 바뀌면 카드를 다시 그린다.
 
 로컬 실행이라 예전 미니앱의 150KB 응답 상한은 필요 없어 10MB로 풀었고,
@@ -18,6 +18,7 @@ import base64
 import io
 import json
 import os
+import queue
 import re
 import sqlite3
 import threading
@@ -1184,7 +1185,7 @@ def api_image(name):
 # ---------------------------------------------------------------- 생성(Forge)
 #
 #   POST /api/generate  ──▶  갤러리에 'generating' 줄 생성 후 바로 응답
-#                             └─ 백그라운드 스레드: 번역 → Forge txt2img → 파일 저장 → 'done'
+#                             └─ 대기열(단일 워커): 번역 → Forge txt2img → 파일 저장 → 'done'
 #   화면은 GET /api/gallery 를 3초마다 훑어(poll) 상태가 바뀌면 카드를 다시 그린다.
 
 DEFAULT_MODEL_TYPE = (os.environ.get("DEFAULT_MODEL_TYPE") or "sdxl").strip().lower()
@@ -1211,6 +1212,27 @@ try:
     STALE_JOB_MINUTES = int(os.environ.get("STALE_JOB_MINUTES") or 30)
 except ValueError:
     STALE_JOB_MINUTES = 30
+
+# Forge 로 일을 내보내는 워커 스레드 수. Forge 는 GPU 한 대로 한 장씩 만들기 때문에 기본은 1(직렬)입니다.
+# Forge 를 여러 대 돌리거나 GPU 가 여러 장인 환경에서만 값을 올려 쓰세요(1~16).
+GENERATION_WORKERS_MIN = 1
+GENERATION_WORKERS_MAX = 16
+
+
+def generation_workers(environ=None):
+    """GENERATION_WORKERS 를 읽어 1~16 사이 정수로 맞춱니다(기본값 1, 잘못된 값도 1)."""
+    raw = (environ if environ is not None else os.environ).get("GENERATION_WORKERS")
+    text = str(raw).strip() if raw is not None else ""
+    if not text:
+        return GENERATION_WORKERS_MIN
+    try:
+        value = int(text)
+    except (TypeError, ValueError):
+        return GENERATION_WORKERS_MIN
+    return max(GENERATION_WORKERS_MIN, min(GENERATION_WORKERS_MAX, value))
+
+
+GENERATION_WORKERS = generation_workers()
 
 
 def forge_api_url():
@@ -1664,6 +1686,126 @@ def _img2img_job(job):
         _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
 
 
+# ---------------------------------------------------------------- 생성 대기열(기본 단일 워커)
+#
+#   Forge 는 GPU 한 대로 **한 번에 한 장씩** 만듭니다. 그래서 /api/generate 와 /api/img2img 는
+#   요청마다 스레드를 새로 띄우지 않고, 작업을 아래 **하나뿐인 대기열**에 넣고 바로 응답합니다.
+#   상주 워커 스레드가 큐에서 작업을 하나씩 꺼내 _generation_job / _img2img_job 을 차례대로 실행합니다.
+#
+#   워커 수는 .env 의 GENERATION_WORKERS 로 정합니다(기본 1 = 하나씩 직렬 실행).
+#   기본값 1 이면 Forge 에 요청이 겹치지 않습니다.
+#
+#   이래야 Forge 타임아웃(GENERATION_TIMEOUT)이 '대기열에 넣은 때'가 아니라
+#   '실제로 Forge 에 요청을 보낸 때'부터 흐릅니다. 예전처럼 요청마다 스레드를 띄우면,
+#   랜덤 배치로 20건을 연달아 보낼 때 뒤쪽 요청도 전송한 순간부터 900초를 세어
+#   앞선 작업이 끝나기도 전에 한꺼번에 ReadTimeout 이 납니다.
+#
+#   t2i 와 i2i 는 같은 Forge(GPU 1대)를 쓰므로 큐도 하나를 같이 씁니다.
+
+JOB_QUEUE = queue.Queue()
+JOB_HANDLERS = {"t2i": _generation_job, "i2i": _img2img_job}
+_worker_threads = []
+_worker_lock = threading.Lock()
+
+
+def queue_waiting():
+    """아직 처리되지 않고 대기열에 남아 있는 작업 수(지금 돌고 있는 것 포함)."""
+    return JOB_QUEUE.qsize()
+
+
+def alive_workers():
+    """지금 살아 있는 워커 스레드 목록."""
+    return [t for t in _worker_threads if t.is_alive()]
+
+
+def _touch_gallery(gids):
+    """워커가 작업을 **실제로 시작할 때** 그 카드들의 updated_at 을 지금으로 올립니다.
+
+    대기열에서 오래 기다린 카드가 '멈춘 작업'처럼 보이지 않게 하고, 이미 끝난 카드는 건드리지 않습니다.
+    """
+    stamp = now_iso()
+    conn = db()
+    try:
+        for gid in gids:
+            conn.execute(
+                "UPDATE gallery SET updated_at=? WHERE id=? AND status IN ('generating','pending')",
+                (stamp, gid))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _run_queued_job(kind, job):
+    """큐에서 꺼낸 작업 하나를 실행합니다.
+
+    어떤 예외도 밖으로 던지지 않습니다 — 워커 루프가 죽으면 뒤에 쌓인 작업이 영영 시작되지 않기 때문입니다.
+    """
+    gids = list(job.get("gids") or [job.get("gid")])
+    try:
+        handler = JOB_HANDLERS.get(kind)
+        if handler is None:
+            raise RuntimeError("알 수 없는 작업 종류입니다: %s" % kind)
+        _touch_gallery(gids)
+        handler(job)
+    except Exception as exc:          # noqa: BLE001 — 실패해도 카드에 이유를 남기고 다음 작업으로 넘어갑니다
+        for gid in gids:
+            try:
+                _set_gallery(gid, status="error",
+                             memo=("작업을 처리하지 못했습니다: %s" % exc)[:500])
+            except Exception:          # noqa: BLE001 — DB 오류까지 막아 워커를 지킵니다
+                pass
+
+
+def _worker_loop():
+    """상주 워커: 대기열에서 작업을 하나씩 꺼내 실행합니다(데몬 스레드, 기본 1개)."""
+    while True:
+        item = JOB_QUEUE.get()
+        try:
+            if item is None:          # 종료 신호(shutdown_workers 가 넣습니다)
+                return
+            kind, job = item
+            _run_queued_job(kind, job)
+        except Exception:             # noqa: BLE001 — 큐에 이상한 값이 들어와도 루프는 계속 돕니다
+            pass
+        finally:
+            JOB_QUEUE.task_done()
+
+
+def _ensure_worker():
+    """워커 스레드가 GENERATION_WORKERS 수만큼 떠 있게 합니다(기본 1개). 여러 번 불러도 늘지 않습니다."""
+    with _worker_lock:
+        _worker_threads[:] = [t for t in _worker_threads if t.is_alive()]
+        while len(_worker_threads) < GENERATION_WORKERS:
+            thread = threading.Thread(target=_worker_loop,
+                                      name="forge-worker-%d" % (len(_worker_threads) + 1),
+                                      daemon=True)
+            thread.start()
+            _worker_threads.append(thread)
+        return list(_worker_threads)
+
+
+def shutdown_workers(timeout=2.0):
+    """워커를 종료 신호로 멈춥니다(테스트·정리용). 대기열에 남은 작업은 처리되지 않습니다."""
+    with _worker_lock:
+        threads = [t for t in _worker_threads if t.is_alive()]
+        for _t in threads:
+            JOB_QUEUE.put(None)
+        for thread in threads:
+            thread.join(timeout)
+        _worker_threads[:] = [t for t in _worker_threads if t.is_alive()]
+    return len(threads)
+
+
+def enqueue_job(kind, job):
+    """작업을 대기열에 넣고 **바로** 돌아갑니다. 이 작업 앞에 남아 있는 작업 수를 돌려줍니다."""
+    if kind not in JOB_HANDLERS:
+        raise ValueError("알 수 없는 작업 종류입니다: %s" % kind)
+    _ensure_worker()
+    ahead = JOB_QUEUE.qsize()
+    JOB_QUEUE.put((kind, job))
+    return ahead
+
+
 def reap_stale_jobs():
     """앱이 꺼진 사이 끝나지 못한 생성 줄을 'error' 로 정리합니다."""
     cutoff = (datetime.now(KST) - timedelta(minutes=STALE_JOB_MINUTES)).isoformat(timespec="seconds")
@@ -1689,6 +1831,9 @@ def api_status():
         "forge_url": api_url,
         "forge_ok": False,
         "error": "",
+        "queue": {"waiting": queue_waiting(),
+                  "workers": GENERATION_WORKERS,
+                  "alive": len(alive_workers())},
         "reactor": {"found": False, "name": None},
         "keys": {"nim": translator.has_key("nim"), "gemini": translator.has_key("gemini")},
         "models": {
@@ -1780,9 +1925,9 @@ def api_generate():
         "distilled_cfg_scale": settings["distilled_cfg_scale"],
         "negative": settings["negative"],
     }
-    threading.Thread(target=_generation_job, args=(job,),
-                     name="gen-%s" % gids[0], daemon=True).start()
-    return jsonify(ok=True, item=items[0], items=items, settings=settings)
+    ahead = enqueue_job("t2i", job)
+    return jsonify(ok=True, item=items[0], items=items, settings=settings,
+                   queue={"ahead": ahead})
 
 
 @app.post("/api/img2img")
@@ -1876,9 +2021,9 @@ def api_img2img_create():
         "distilled_cfg_scale": settings["distilled_cfg_scale"],
         "negative": settings["negative"],
     }
-    threading.Thread(target=_img2img_job, args=(job,),
-                     name="i2i-%s" % gids[0], daemon=True).start()
+    ahead = enqueue_job("i2i", job)
     return jsonify(ok=True, item=items[0], items=items, settings=settings,
+                   queue={"ahead": ahead},
                    source={"label": source_label,
                            "width": source_dims[0] if source_dims else None,
                            "height": source_dims[1] if source_dims else None})

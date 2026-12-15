@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -51,7 +52,12 @@ PNG_B64 = base64.b64encode(PNG_BYTES).decode("ascii")
 
 
 class MockHandler(BaseHTTPRequestHandler):
-    """WebUI Forge(/sdapi/v1/*)와 NVIDIA NIM(/v1/chat/completions)을 함께 흉내 냅니다."""
+    """WebUI Forge(/sdapi/v1/*)와 NVIDIA NIM(/v1/chat/completions)을 함께 흉내 냅니다.
+
+    실제 Forge 처럼 GPU 를 하나만 가진 것처럼 동작합니다(gpu_lock) — 생성 요청 두 개가
+    동시에 들어오면 두 번째는 첫 번째가 끝날 때까지 기다립니다. 그래서 '우리 쪽에서 요청을
+    언제 보냈는지'가 그대로 'Forge 가 언제 일을 시작했는지'가 됩니다.
+    """
 
     def log_message(self, *args):        # 테스트 출력을 조용히
         pass
@@ -90,27 +96,44 @@ class MockHandler(BaseHTTPRequestHandler):
             ])
         return self._json(404, {"detail": "not found"})
 
+    def _forge_generate(self, seed):
+        """txt2img/img2img 공통: 도착한 요청 수(inflight)와 실제 처리 중인 수(busy)를 셉니다."""
+        server = self.server
+        with server.lock:
+            server.inflight += 1
+            server.inflight_max = max(server.inflight_max, server.inflight)
+        try:
+            with server.gpu_lock:              # GPU 한 장 → 동시에 한 요청만 처리
+                with server.lock:
+                    server.busy += 1
+                    server.busy_max = max(server.busy_max, server.busy)
+                try:
+                    if server.delay:
+                        time.sleep(server.delay)      # 한 장 만드는 데 걸리는 시간
+                    if server.fail_status:
+                        return self._json(server.fail_status, {"error": "mock failure"})
+                    return self._json(200, {
+                        "images": [PNG_B64],
+                        "info": json.dumps({"seed": seed, "sd_model_name": "mock"}),
+                    })
+                finally:
+                    with server.lock:
+                        server.busy -= 1
+        finally:
+            with server.lock:
+                server.inflight -= 1
+
     # ---- POST ----
     def do_POST(self):
         server = self.server
         if self.path.startswith("/sdapi/v1/txt2img"):
             body = self._read_body()
             server.payloads.append(body)
-            if server.fail_status:
-                return self._json(server.fail_status, {"error": "mock failure"})
-            return self._json(200, {
-                "images": [PNG_B64],
-                "info": json.dumps({"seed": 12345, "sd_model_name": "mock"}),
-            })
+            return self._forge_generate(12345)
         if self.path.startswith("/sdapi/v1/img2img"):
             body = self._read_body()
             server.img2img_payloads.append(body)
-            if server.fail_status:
-                return self._json(server.fail_status, {"error": "mock failure"})
-            return self._json(200, {
-                "images": [PNG_B64],
-                "info": json.dumps({"seed": 777, "sd_model_name": "mock"}),
-            })
+            return self._forge_generate(777)
         if self.path.startswith("/v1beta/models/") and self.path.endswith(":generateContent"):
             body = self._read_body()
             server.gemini_calls.append(body)
@@ -137,6 +160,13 @@ class GenerationTest(unittest.TestCase):
         cls.server.nim_calls = []
         cls.server.gemini_calls = []
         cls.server.fail_status = 0
+        cls.server.lock = threading.Lock()
+        cls.server.gpu_lock = threading.Lock()      # 실제 Forge 처럼 한 번에 한 장
+        cls.server.delay = 0.0                      # 한 장 생성에 걸리는 시간(초)
+        cls.server.busy = 0
+        cls.server.busy_max = 0
+        cls.server.inflight = 0
+        cls.server.inflight_max = 0
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = "http://127.0.0.1:%d" % cls.server.server_address[1]
@@ -155,27 +185,44 @@ class GenerationTest(unittest.TestCase):
         self.server.nim_calls.clear()
         self.server.gemini_calls.clear()
         self.server.fail_status = 0
+        self.server.delay = 0.0
+        self.server.busy = 0
+        self.server.busy_max = 0
+        self.server.inflight = 0
+        self.server.inflight_max = 0
 
     # ------------------------------------------------------------------
-    def _generate(self, **body):
+    def _generate(self, client=None, **body):
         body.setdefault("options", {"bg": ["bg-03"]})
         body.setdefault("prompt", "카페 창가에 앉은 여성, 아침 자연광")
         body.setdefault("ref", {"id": "none", "label": "참조 없음"})
         body.setdefault("model_type", "sdxl")
         body.setdefault("translator", "nim")
         body.setdefault("restore_face", "None")
-        response = self.client.post("/api/generate", json=body)
+        response = (client or self.client).post("/api/generate", json=body)
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         data = response.get_json()
         self.assertTrue(data["ok"])
         return data["item"]["id"]
 
+    def _find_item(self, gid):
+        """ 갤러리 목록에서 그 카드를 찾습니다. 같은 초에 만든 줄이 많으면 목록 밖으로 밀릴 수 있어 DB 도 봅니다."""
+        payload = self.client.get("/api/gallery?limit=60").get_json()
+        item = next((x for x in payload["items"] if x["id"] == gid), None)
+        if item:
+            return item
+        conn = studio_app.db()
+        try:
+            row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
+        finally:
+            conn.close()
+        return studio_app.gallery_json(row) if row else None
+
     def _wait(self, gid, timeout=20):
         deadline = time.time() + timeout
         item = None
         while time.time() < deadline:
-            payload = self.client.get("/api/gallery?limit=20").get_json()
-            item = next((x for x in payload["items"] if x["id"] == gid), None)
+            item = self._find_item(gid)
             if item and item["status"] in ("done", "error"):
                 return item
             time.sleep(0.1)
@@ -188,6 +235,10 @@ class GenerationTest(unittest.TestCase):
         self.assertTrue(data["reactor"]["found"])
         self.assertEqual(data["reactor"]["name"], "reactor")
         self.assertTrue(data["keys"]["nim"])
+        # 대기열: 몇 건이 밀려 있는지, 워커를 몇 개로 돌리는지
+        self.assertEqual(data["queue"]["waiting"], 0)
+        self.assertEqual(data["queue"]["workers"], 1)      # 기본은 단일 워커
+        self.assertEqual(data["queue"]["alive"], 1)
 
     def test_generate_without_reactor(self):
         gid = self._generate()
@@ -569,7 +620,7 @@ class GenerationTest(unittest.TestCase):
     # ------------------------------------------------------------------
     # img2img — /sdapi/v1/img2img · 변형 강도 · 밑그림 비율 자동 · 다중 장수
     # ------------------------------------------------------------------
-    def _img2img(self, **body):
+    def _img2img(self, client=None, **body):
         payload = {
             "prompt": "카페 창가에 앉은 여성, 노을 조명으로",
             "source": {"kind": "ref", "id": "portrait", "label": "기준 초상화"},
@@ -582,7 +633,7 @@ class GenerationTest(unittest.TestCase):
             "count": 1,
         }
         payload.update(body)
-        response = self.client.post("/api/img2img", json=payload)
+        response = (client or self.client).post("/api/img2img", json=payload)
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         data = response.get_json()
         self.assertTrue(data["ok"], data)
@@ -737,6 +788,96 @@ class GenerationTest(unittest.TestCase):
         item = self._wait(data["item"]["id"])
         self.assertEqual(item["status"], "error")
         self.assertIn("img2img", item["memo"])
+
+    # ------------------------------------------------------------------
+    # 생성 대기열(단일 워커) — 랜덤 배치로 요청이 몰려도 Forge 에는 1건씩
+    # ------------------------------------------------------------------
+    def test_forge_sees_one_request_at_a_time_when_requests_pour_in(self):
+        """t2i·i2i 를 한꺼번에 여러 건 보내도 Forge 모의 서버에는 동시에 1건만 갑니다."""
+        self.server.delay = 0.3                       # 한 장 0.3초 걸리는 셈
+        ids = []
+        lock = threading.Lock()
+
+        def send(kind, n):
+            client = studio_app.app.test_client()     # 스레드마다 자기 클라이언트
+            if kind == "t2i":
+                gid = self._generate(client=client, prompt="동시 %d" % n, translator="none")
+            else:
+                gid = self._img2img(client=client, prompt="동시 변형 %d" % n, translator="none")["item"]["id"]
+            with lock:
+                ids.append((kind, gid))
+
+        threads = [threading.Thread(target=send, args=(("t2i", "i2i")[i % 2], i))
+                   for i in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+        self.assertEqual(len(ids), 4, "동시에 보낸 요청이 도중에 실패했습니다")
+
+        for _kind, gid in ids:
+            self.assertEqual(self._wait(gid, timeout=30)["status"], "done")
+
+        # Forge 입장에서 요청이 겹치지 않았다 = 보낸 순간과 시작한 순간이 같다
+        self.assertEqual(self.server.inflight_max, 1)
+        self.assertEqual(self.server.busy_max, 1)
+        self.assertEqual(len(self.server.payloads), 2)          # t2i 2건
+        self.assertEqual(len(self.server.img2img_payloads), 2)  # i2i 2건
+        workers = [t for t in threading.enumerate() if t.name.startswith("forge-worker")]
+        self.assertEqual(len(workers), 1)                       # 워커는 하나(기본값 1)
+
+    def test_timeout_counts_from_actual_start_not_from_queueing(self):
+        """뒤 요청의 Forge 타임아웃은 '대기열에 들어온 때'가 아니라 '실행을 시작한 때'부터 흐릅니다.
+
+        두 장을 합친 시간(1.2×2=2.4초)이 타임아웃(2초)보다 길어도, 각 장이 타임아웃 안에 끝나면 둘 다 성공해야 합니다.
+        (예전처럼 요청마다 스레드를 띄우면, 둘째 요청은 기다리는 시간까지 세어 2초에 ReadTimeout 이 납니다.)
+        """
+        timeout = 2
+        old_timeout = studio_app.GENERATION_TIMEOUT
+        studio_app.GENERATION_TIMEOUT = timeout
+        self.server.delay = 1.2                       # 한 장 1.2초 (타임아웃 2초 안)
+        try:
+            first = self._generate(prompt="첫 장", translator="none")
+            second = self._generate(prompt="둘째 장", translator="none")
+            started = time.time()
+            first_item = self._wait(first, timeout=30)
+            second_item = self._wait(second, timeout=30)
+            elapsed = time.time() - started
+        finally:
+            studio_app.GENERATION_TIMEOUT = old_timeout
+
+        self.assertEqual(first_item["status"], "done", first_item.get("memo"))
+        self.assertEqual(second_item["status"], "done", second_item.get("memo"))
+        self.assertGreater(elapsed, timeout)          # 둘을 합치면 타임아웃보다 오래 걸린다
+        self.assertEqual(self.server.inflight_max, 1)
+
+    def test_worker_keeps_running_after_an_unexpected_job_failure(self):
+        """작업 하나가 예상 밖 예외로 터져도 워커는 살아서 다음 작업을 처리합니다."""
+        def boom(_job):
+            raise RuntimeError("일부러 낸 오류")
+
+        studio_app.JOB_HANDLERS["boom-test"] = boom
+        gid = "g_boomtest"
+        try:
+            conn = studio_app.db()
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO gallery(id,client_id,title,memo,status,favorite,"
+                    "options,prompt,created_at,updated_at,mode) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (gid, "", "터지는 작업", "", "generating", 0, "{}", "",
+                     studio_app.now_iso(), studio_app.now_iso(), "t2i"))
+                conn.commit()
+            finally:
+                conn.close()
+            studio_app.enqueue_job("boom-test", {"gid": gid, "gids": [gid]})
+            item = self._wait(gid)
+            self.assertEqual(item["status"], "error")
+            self.assertIn("일부러 낸 오류", item["memo"])      # 카드에 이유가 남습니다
+        finally:
+            studio_app.JOB_HANDLERS.pop("boom-test", None)
+
+        following = self._generate(prompt="다음 작업", translator="none")
+        self.assertEqual(self._wait(following)["status"], "done")   # 워커는 살아 있습니다
 
     # ------------------------------------------------------------------
     # 갤러리 생성 방식 표시 — 카드의 T2I / I2I 배지
@@ -905,6 +1046,73 @@ class Img2ImgUnitTest(unittest.TestCase):
         self.assertEqual(payload["alwayson_scripts"]["reactor"]["args"], args)
         with self.assertRaises(forge_client.ForgeError):
             forge_client.build_img2img_payload("a woman.", "sdxl", "", 0.4)
+
+
+class QueueUnitTest(unittest.TestCase):
+    """생성 대기열 — GENERATION_WORKERS 파싱과 카드 상태 정합성(서버 없이)."""
+
+    def test_generation_workers_defaults_to_one(self):
+        parse = studio_app.generation_workers
+        self.assertEqual(parse({}), 1)
+        self.assertEqual(parse({"GENERATION_WORKERS": ""}), 1)
+        self.assertEqual(parse({"GENERATION_WORKERS": "   "}), 1)
+        for bad in ("abc", "0", "-3", "1.5", "2개"):
+            self.assertEqual(parse({"GENERATION_WORKERS": bad}), 1, bad)
+        self.assertEqual(parse({"GENERATION_WORKERS": "2"}), 2)
+        self.assertEqual(parse({"GENERATION_WORKERS": " 4 "}), 4)
+        self.assertEqual(parse({"GENERATION_WORKERS": "16"}), 16)
+        self.assertEqual(parse({"GENERATION_WORKERS": "99"}), 16)      # 상한 16
+        self.assertEqual(studio_app.GENERATION_WORKERS, 1)            # 이 테스트 환경의 기본값
+
+    def test_worker_count_follows_the_setting(self):
+        old = studio_app.GENERATION_WORKERS
+        try:
+            studio_app.GENERATION_WORKERS = 3
+            studio_app._ensure_worker()
+            self.assertEqual(len(studio_app.alive_workers()), 3)
+            studio_app._ensure_worker()                 # 여러 번 불러도 늘지 않습니다
+            self.assertEqual(len(studio_app.alive_workers()), 3)
+        finally:
+            studio_app.GENERATION_WORKERS = old
+            studio_app.shutdown_workers()               # 테스트가 늘린 워커 정리
+            studio_app._ensure_worker()                 # 기본(1개)으로 되돌림
+        self.assertEqual(len(studio_app.alive_workers()), 1)
+
+    def test_enqueue_rejects_an_unknown_kind(self):
+        with self.assertRaises(ValueError):
+            studio_app.enqueue_job("nope", {"gid": "g_none"})
+
+    def test_touch_gallery_refreshes_only_cards_still_waiting(self):
+        """워커가 작업을 시작할 때 그 카드들의 updated_at 만 지금으로 올립니다."""
+        old = "2026-12-01T10:00:00+09:00"
+        conn = studio_app.db()
+        try:
+            for gid, status in (("g_q_touch", "generating"), ("g_q_done", "done")):
+                conn.execute(
+                    "INSERT OR REPLACE INTO gallery(id,client_id,title,memo,status,favorite,"
+                    "options,prompt,created_at,updated_at,mode) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (gid, "", gid, "", status, 0, "{}", "", old, old, "t2i"))
+            conn.commit()
+        finally:
+            conn.close()
+        try:
+            studio_app._touch_gallery(["g_q_touch", "g_q_done", "g_q_missing"])
+            conn = studio_app.db()
+            try:
+                rows = {r["id"]: r for r in conn.execute(
+                    "SELECT id, status, updated_at FROM gallery WHERE id LIKE 'g_q_%'")}
+            finally:
+                conn.close()
+        finally:
+            conn = studio_app.db()
+            try:
+                conn.execute("DELETE FROM gallery WHERE id LIKE 'g_q_%'")
+                conn.commit()
+            finally:
+                conn.close()
+        self.assertGreater(rows["g_q_touch"]["updated_at"], old)        # 기다린 카드는 지금으로
+        self.assertEqual(rows["g_q_touch"]["status"], "generating")     # 상태는 그대로(생성 중)
+        self.assertEqual(rows["g_q_done"]["updated_at"], old)           # 끝난 카드는 건드리지 않음
 
 
 class CatalogAndPromptTest(unittest.TestCase):
