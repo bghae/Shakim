@@ -1,0 +1,1358 @@
+# -*- coding: utf-8 -*-
+"""로컬 포토 스튜디오 — 백엔드
+
+Windows 노트북에서 단독으로 돌면서, 데스크톱 PC의 WebUI Forge
+(`.env` 의 FORGE_API_URL, 예: http://192.168.45.47:7860)로 사진을 만든다.
+
+- 프롬프트 칩 카탈로그 / 프리셋 / 갤러리 / 참조 이미지를 보관한다(원래 미니앱과 같은 DB).
+- 이미지는 DB에 넣지 않고 데이터 폴더의 파일로 두고 `api/image/<name>`으로 내보낸다.
+- `POST /api/generate` 는 갤러리에 `generating` 줄을 먼저 만들고 바로 돌려준 뒤,
+  백그라운드 스레드에서 번역 → Forge txt2img → 결과 저장 → `done`(또는 `error`) 로 마무리한다.
+  화면은 갤러리를 3초마다 훑어(poll) 상태가 바뀌면 카드를 다시 그린다.
+
+로컬 실행이라 예전 미니앱의 150KB 응답 상한은 필요 없어 10MB로 풀었고,
+생성 결과(PNG)와 참조 사진 원본을 화질 그대로 보관한다.
+"""
+
+import base64
+import io
+import json
+import os
+import re
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from flask import Flask, jsonify, request, Response, send_file
+
+import forge_client
+import translator
+from forge_client import ForgeError
+from translator import TranslateError
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+ASSETS_DIR = os.path.join(BASE, "assets")
+KST = timezone(timedelta(hours=9))
+MAX_IMAGE_BYTES = 10_000_000       # api/image 가 그대로 내보내는 상한(로컬이라 넉넉히)
+MAX_UPLOAD_BYTES = 25_000_000      # 입력 원본 상한(그 이상은 받지 않음)
+IMG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\.(jpg|jpeg|png|webp)$")
+GALLERY_PAGE = 40
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024     # 25MB 원본의 base64 여유
+
+
+# ---------------------------------------------------------------- .env
+
+def load_dotenv(path=None):
+    """.env 를 읽어 환경변수로 올린다(python-dotenv 없이). 이미 있는 환경변수가 우선."""
+    path = path or os.path.join(BASE, ".env")
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+load_dotenv()
+
+
+# ---------------------------------------------------------------- 데이터 폴더
+
+def _pick_data_dir():
+    """DATA_DIR 환경변수 → 앱 폴더/data → 현재 작업 디렉터리 순으로 쓰기 가능한 곳을 고른다."""
+    cands = []
+    env = os.environ.get("DATA_DIR")
+    if env:
+        cands.append(env)
+    cands.append(os.path.join(BASE, "data"))
+    cands.append(os.getcwd())
+    for c in cands:
+        try:
+            os.makedirs(c, exist_ok=True)
+            probe = os.path.join(c, ".probe-%s" % uuid.uuid4().hex[:8])
+            with open(probe, "w") as f:
+                f.write("ok")
+            os.remove(probe)
+            return c
+        except OSError:
+            continue
+    return BASE
+
+
+DATA_DIR = _pick_data_dir()
+FILES_DIR = os.path.join(DATA_DIR, "files")
+DB_PATH = os.path.join(DATA_DIR, "studio.db")
+
+try:
+    os.makedirs(FILES_DIR, exist_ok=True)
+except OSError:
+    pass
+
+
+def now_iso():
+    return datetime.now(KST).strftime("%Y-%m-%dT%H:%M:%S+09:00")
+
+
+# ---------------------------------------------------------------- 기본 카탈로그
+
+DEFAULT_CATALOG = [
+    {"key": "subject", "label": "대상 인물", "hint": "누구를", "chips": [
+        {"text": "김비서 (기본)", "desc": "긴 흑갈색 웨이브 머리의 20대 중반 한국인 여성, 맑고 생기 있는 눈매와 자연스러운 매력"},
+        {"text": "청순 단발", "desc": "어깨선 단발머리에 투명한 피부, 순수하고 부드러운 인상의 20대 초반 한국인 여성"},
+        {"text": "커리어우먼", "desc": "세련된 로우번 또는 슬릭 생머리, 또렷한 이목구비와 도회적 아우라의 20대 후반 여성"},
+        {"text": "발랄한 캐주얼 걸", "desc": "자연스러운 레이어드 헤어와 상큼한 눈웃음, 건강하고 활기찬 분위기의 20대 대학생 여성"},
+        {"text": "이국적 모델", "desc": "입체적인 이목구비와 깊은 눈빛, 혼혈 감성의 세련된 패션 모델 분위기 여성"},
+        {"text": "단아한 동양미", "desc": "차분한 긴 생머리와 고운 턱선, 단아하고 우아한 고전적 동양미를 지닌 한국 여성"}]},
+    {"key": "bg", "label": "배경 · 장소", "hint": "어디서", "chips": [
+        "집·침실", "거실 소파", "카페 창가", "호텔 테라스",
+        "해변·리조트", "야외 수영장", "도심 거리", "단색 스튜디오"]},
+    {"key": "style", "label": "의상 스타일", "hint": "무엇을 입고", "chips": [
+        "모닝 셔츠", "홈웨어·니트", "시스루 블라우스", "애슬레저·레깅스",
+        "캐주얼 데일리", "오피스·블레이저", "원피스·드레스", "수영복·비치웨어"]},
+    {"key": "color", "label": "의상 색상", "hint": "어떤 색", "chips": [
+        "화이트", "블랙", "크림·베이지", "스카이블루",
+        "핑크·파스텔", "버건디·레드", "네이비·데님", "올리브·카키"]},
+    {"key": "material", "label": "소재 · 느낌", "hint": "촉감", "chips": [
+        "하늘거리는 시스루", "포근한 니트", "바디 핏", "루즈·오버핏",
+        "실크·새틴", "깊이 파인 라인"]},
+    {"key": "pose", "label": "포즈 · 동작", "hint": "어떻게", "chips": [
+        "자연스러운 정면", "살짝 돌린 시선", "뒤돌아보기", "앉아서 기대기",
+        "걷는 스냅", "턱 괴고 웃기", "선베드 휴식", "기지개·스트레칭"]},
+    {"key": "shot", "label": "구도 · 샷", "hint": "프레임", "chips": [
+        "클로즈업", "상반신(바스트)", "허리 위(웨이스트)", "무릎 위(니 샷)",
+        "눈높이 전신", "4컷 콜라주"]},
+    {"key": "mood", "label": "표정 · 분위기", "hint": "표정", "chips": [
+        "밝고 생기 있는 미소", "시크한 무드", "장난기 있는 미소", "나른·몽환적",
+        "청순·자연스러움", "당당·섹시함", "차분한 집중"]},
+    {"key": "light", "label": "조명 · 시간대", "hint": "빛", "chips": [
+        "아침 자연광", "오후 햇살", "노을(골든아워)", "실내 무드등",
+        "밤·야경", "소프트 스튜디오"]},
+    {"key": "texture", "label": "질감 · 디테일", "hint": "마감", "chips": [
+        "실사 스냅(필름)", "고화질 화보", "자연스러운 피부", "배경 흐림(아웃포커싱)",
+        "하늘거리는 소재 강조", "자연스러운 고개 각도"]},
+]
+
+PRESET_CATEGORIES = ["데일리 룩", "실내·홈", "휴양·수영장", "화보·무드", "내 프리셋"]
+
+BUILTIN_REFS = [
+    {"id": "none", "label": "참조 없음", "sub": "텍스트 전용", "url": None,
+     "file": None, "builtin": True},
+    {"id": "portrait", "label": "기준 초상화", "sub": "shakim_portrait_v3.png",
+     "url": "assets/ref-portrait.jpg", "file": "shakim_portrait_v3.png", "builtin": True},
+    {"id": "look-home-01", "label": "소파 스냅", "sub": "biseo_daily_home_1.png",
+     "url": "assets/look-home-01.jpg", "file": "biseo_daily_home_1.png", "builtin": True},
+    {"id": "look-morning-02", "label": "모닝 룩", "sub": "biseo_daily_morning_3.png",
+     "url": "assets/look-morning-02.jpg", "file": "biseo_daily_morning_3.png", "builtin": True},
+    {"id": "look-sheer-03", "label": "시스루 룩", "sub": "biseo_daily_seethrough_5.png",
+     "url": "assets/look-sheer-03.jpg", "file": "biseo_daily_seethrough_5.png", "builtin": True},
+    {"id": "look-pool-04", "label": "수영장", "sub": "biseo_pool_sit_2026-11-26.png",
+     "url": "assets/look-pool-04.jpg", "file": "biseo_pool_sit_2026-11-26.png", "builtin": True},
+    {"id": "look-beach-05", "label": "해변 전신", "sub": "biseo_beach_fullbody_1_2026-12-11.png",
+     "url": "assets/look-beach-05.jpg", "file": "biseo_beach_fullbody_1_2026-12-11.png", "builtin": True},
+]
+
+
+def _catalog_from_defaults():
+    out = []
+    for gi, g in enumerate(DEFAULT_CATALOG):
+        chips = []
+        for i, item in enumerate(g["chips"]):
+            cid = "%s-%02d" % (g["key"], i + 1)
+            if isinstance(item, dict):
+                chip = {"id": cid, "text": item["text"]}
+                if item.get("desc"):
+                    chip["desc"] = item["desc"]
+                chips.append(chip)
+            else:
+                chips.append({"id": cid, "text": item})
+        out.append({
+            "key": g["key"], "label": g["label"], "hint": g["hint"], "order": gi,
+            "chips": chips,
+        })
+    return out
+
+
+DEFAULT_CATALOG_IDS = _catalog_from_defaults()
+
+
+def _ids(catalog, key, texts):
+    g = next((x for x in catalog if x["key"] == key), None)
+    if not g:
+        return []
+    out = []
+    for t in texts:
+        hit = next((c["id"] for c in g["chips"] if c["text"] == t), None)
+        if hit:
+            out.append(hit)
+    return out
+
+
+def assemble(options, catalog):
+    """선택된 칩으로 최종 프롬프트 문장을 만든다(페이지의 buildPrompt와 같은 규칙)."""
+    def texts(key):
+        ids = options.get(key) or []
+        g = next((x for x in catalog if x["key"] == key), None)
+        if not g:
+            return []
+        wanted = set(ids)
+        return [c["text"] for c in g["chips"] if c["id"] in wanted]
+
+    def subject_text():
+        ids = options.get("subject") or []
+        g = next((x for x in catalog if x["key"] == "subject"), None)
+        if not g:
+            return ""
+        wanted = set(ids)
+        picked = [c for c in g["chips"] if c["id"] in wanted]
+        if not picked:
+            return ""
+        if len(picked) == 1 and picked[0]["text"] == "김비서 (기본)":
+            return ""
+        parts = []
+        for c in picked:
+            parts.append("%s(%s)" % (c["text"], c["desc"]) if c.get("desc") else c["text"])
+        return " · ".join(parts)
+
+    t = {k: " · ".join(texts(k)) for k in
+         ("bg", "style", "color", "material", "pose", "shot", "mood", "light", "texture")}
+    subj = subject_text()
+    if not subj:
+        bits = ["김비서 화보."]
+    else:
+        bits = ["인물 묘사는 %s." % subj]
+    if t["bg"]:
+        bits.append("배경은 %s." % t["bg"])
+    outfit = [x for x in [t["style"], (t["color"] + " 컬러") if t["color"] else "",
+                          (t["material"] + " 소재") if t["material"] else ""] if x]
+    if outfit:
+        bits.append("의상은 %s." % " · ".join(outfit))
+    if t["pose"]:
+        bits.append("포즈는 %s." % t["pose"])
+    frame = [x for x in [t["shot"], ("표정 " + t["mood"]) if t["mood"] else ""] if x]
+    if frame:
+        bits.append("샷은 %s." % ", ".join(frame))
+    air = [x for x in [t["light"], t["texture"]] if x]
+    if air:
+        bits.append("분위기는 %s." % " · ".join(air))
+    bits.append("참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로.")
+    return " ".join(bits)
+
+
+# ---------------------------------------------------------------- DB
+
+def db():
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.Error:
+        pass
+    return conn
+
+
+def init_db():
+    conn = db()
+    try:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS presets (
+            id TEXT PRIMARY KEY, name TEXT, category TEXT, options TEXT,
+            prompt TEXT, ref TEXT, sort INTEGER DEFAULT 0,
+            created_at TEXT, updated_at TEXT);
+        CREATE TABLE IF NOT EXISTS gallery (
+            id TEXT PRIMARY KEY, client_id TEXT, title TEXT, memo TEXT,
+            status TEXT, favorite INTEGER DEFAULT 0, image TEXT, ref TEXT,
+            options TEXT, prompt TEXT, english_prompt TEXT, created_at TEXT, updated_at TEXT);
+        CREATE TABLE IF NOT EXISTS refs (
+            id TEXT PRIMARY KEY, label TEXT, file TEXT,
+            created_at TEXT);
+        """)
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(gallery)").fetchall()]
+        if "english_prompt" not in cols:
+            conn.execute("ALTER TABLE gallery ADD COLUMN english_prompt TEXT")
+        utc_rows = conn.execute("SELECT id, created_at FROM gallery WHERE created_at LIKE '%Z'").fetchall()
+        for ur in utc_rows:
+            try:
+                s = ur["created_at"].replace("Z", "+00:00")
+                dt = datetime.fromisoformat(s).astimezone(KST)
+                conn.execute("UPDATE gallery SET created_at=? WHERE id=?", (dt.isoformat(timespec="seconds"), ur["id"]))
+            except Exception:
+                pass
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def jget(conn, key, default=None):
+    row = conn.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
+    if not row:
+        return default
+    try:
+        return json.loads(row["v"])
+    except (TypeError, ValueError):
+        return default
+
+
+def jset(conn, key, value):
+    conn.execute("INSERT INTO meta(k, v) VALUES(?, ?) "
+                 "ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                 (key, json.dumps(value, ensure_ascii=False)))
+
+
+def jloads(raw, default=None):
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def catalog(conn):
+    cat = jget(conn, "catalog")
+    if not cat:
+        cat = DEFAULT_CATALOG_IDS
+        jset(conn, "catalog", cat)
+        conn.commit()
+    elif not any(g.get("key") == "subject" for g in cat):
+        subj_group = next((g for g in DEFAULT_CATALOG_IDS if g["key"] == "subject"), None)
+        if subj_group:
+            cat = [subj_group] + cat
+            jset(conn, "catalog", cat)
+            conn.commit()
+    else:
+        # 기존 subject 그룹에 desc가 빠진 경우 기본 카탈로그로 보강
+        sg = next((g for g in cat if g.get("key") == "subject"), None)
+        def_sg = next((g for g in DEFAULT_CATALOG_IDS if g["key"] == "subject"), None)
+        if sg and def_sg and any(not c.get("desc") for c in sg.get("chips", [])):
+            # 기본 칩들만 교체/보강하고 사용자가 추가한 커스텀 칩은 유지
+            custom = [c for c in sg["chips"] if not any(dc["id"] == c["id"] for dc in def_sg["chips"])]
+            sg["chips"] = def_sg["chips"] + custom
+            jset(conn, "catalog", cat)
+            conn.commit()
+    return cat
+
+
+# ---------------------------------------------------------------- 이미지
+
+def shrink_jpeg(raw):
+    """받은 이미지를 150KB 이하 JPEG로 만든다. Pillow가 없으면 원본 크기만 확인."""
+    try:
+        from PIL import Image
+    except Exception:
+        return raw if len(raw) <= MAX_IMAGE_BYTES else None
+    try:
+        im = Image.open(io.BytesIO(raw))
+        im = im.convert("RGB")
+    except Exception:
+        return raw if len(raw) <= MAX_IMAGE_BYTES else None
+    for width, q in ((760, 82), (720, 78), (660, 74), (600, 70), (520, 64), (440, 58)):
+        work = im.copy()
+        if work.width > width:
+            work.thumbnail((width, 4000), Image.LANCZOS)
+        buf = io.BytesIO()
+        work.save(buf, "JPEG", quality=q, optimize=True, progressive=True)
+        if buf.tell() <= MAX_IMAGE_BYTES:
+            return buf.getvalue()
+    buf = io.BytesIO()
+    work.save(buf, "JPEG", quality=45, optimize=True, progressive=True)
+    return buf.getvalue() if buf.tell() <= MAX_IMAGE_BYTES else None
+
+
+def decode_data_url(data_url):
+    if not data_url or not isinstance(data_url, str):
+        return None
+    s = data_url.strip()
+    if s.startswith("data:"):
+        comma = s.find(",")
+        if comma < 0:
+            return None
+        head = s[:comma]
+        if "base64" not in head:
+            return None
+        s = s[comma + 1:]
+    try:
+        raw = base64.b64decode(s, validate=False)
+    except Exception:
+        return None
+    if len(raw) > MAX_UPLOAD_BYTES:
+        return None
+    return raw
+
+
+def _image_ext(raw):
+    """파일 앞부분을 보고 확장자를 고른다(알 수 없으면 None)."""
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if raw[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def _mimetype(raw):
+    return {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".webp": "image/webp",
+    }.get(_image_ext(raw), "application/octet-stream")
+
+
+def store_image(raw, prefix="img"):
+    """이미지를 데이터 폴더에 보관하고 파일명을 돌려준다.
+
+    업로드한 참조 사진은 ReActor 에 얼굴 원본으로 그대로 들어가므로 화질을 깎지 않습니다.
+    (예전 미니앱은 한 번의 응답 192KB 제한 때문에 항상 150KB JPEG 로 줄였지만,
+     로컬 실행에서는 그럴 이유가 없습니다.)
+    알 수 없는 형식이거나 너무 크면 Pillow 로 JPEG 변환을 시도합니다.
+    """
+    if not raw:
+        return None
+    ext = _image_ext(raw)
+    data = raw
+    if ext is None or len(raw) > MAX_UPLOAD_BYTES:
+        data = shrink_jpeg(raw)
+        ext = ".jpg"
+        if not data:
+            return None
+    name = "%s_%s%s" % (prefix, uuid.uuid4().hex[:10], ext)
+    path = os.path.join(FILES_DIR, name)
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+    except OSError:
+        return None
+    return name
+
+
+def delete_image_file(image):
+    if not image or not isinstance(image, str):
+        return
+    if image.startswith("api/image/"):
+        name = image.split("/")[-1]
+        if IMG_NAME_RE.match(name):
+            try:
+                os.remove(os.path.join(FILES_DIR, name))
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------- 직렬화
+
+def refs_list(conn):
+    hidden = set(jget(conn, "hidden_builtin_refs", []) or [])
+    labels = jget(conn, "custom_ref_labels", {}) or {}
+    out = []
+    for r in BUILTIN_REFS:
+        if r["id"] in hidden:
+            continue
+        item = dict(r)
+        if r["id"] in labels:
+            item["label"] = labels[r["id"]]
+        out.append(item)
+    rows = conn.execute("SELECT * FROM refs ORDER BY created_at").fetchall()
+    for r in rows:
+        out.append({
+            "id": r["id"], "label": r["label"], "sub": r["file"],
+            "url": "api/image/%s" % r["file"], "file": r["file"],
+            "builtin": False, "created_at": r["created_at"],
+        })
+    return out
+
+
+def gallery_json(row):
+    return {
+        "id": row["id"],
+        "title": row["title"] or "",
+        "memo": row["memo"] or "",
+        "status": row["status"] or "done",
+        "favorite": bool(row["favorite"]),
+        "image": row["image"],
+        "ref": jloads(row["ref"]),
+        "options": jloads(row["options"], {}) or {},
+        "prompt": row["prompt"] or "",
+        "english_prompt": row["english_prompt"] or "" if "english_prompt" in row.keys() else "",
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def preset_json(row):
+    return {
+        "id": row["id"],
+        "name": row["name"] or "",
+        "category": row["category"] or "내 프리셋",
+        "options": jloads(row["options"], {}) or {},
+        "prompt": row["prompt"] or "",
+        "ref": jloads(row["ref"]),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+# ---------------------------------------------------------------- 시드
+
+def seed(conn):
+    if jget(conn, "seeded"):
+        return
+    cat = DEFAULT_CATALOG_IDS
+
+    def opt(**kw):
+        data = {}
+        for key, texts in kw.items():
+            ids = _ids(cat, key, texts)
+            if ids:
+                data[key] = ids
+        return data
+
+    presets = [
+        ("모닝 셔츠 데일리", "데일리 룩", opt(
+            bg=["집·침실"], style=["모닝 셔츠"], color=["화이트"], material=["루즈·오버핏"],
+            pose=["기지개·스트레칭"], shot=["눈높이 전신"], mood=["밝고 생기 있는 미소"],
+            light=["아침 자연광"], texture=["실사 스냅(필름)"])),
+        ("카페 창가 시스루", "데일리 룩", opt(
+            bg=["카페 창가"], style=["시스루 블라우스"], color=["화이트"],
+            material=["하늘거리는 시스루"], pose=["턱 괴고 웃기"], shot=["상반신(바스트)"],
+            mood=["청순·자연스러움"], light=["오후 햇살"], texture=["배경 흐림(아웃포커싱)"])),
+        ("홈웨어 소파 스냅", "실내·홈", opt(
+            bg=["거실 소파"], style=["홈웨어·니트"], color=["크림·베이지"],
+            material=["포근한 니트"], pose=["앉아서 기대기"], shot=["허리 위(웨이스트)"],
+            mood=["나른·몽환적"], light=["실내 무드등"], texture=["자연스러운 피부"])),
+        ("리조트 수영장 선베드", "휴양·수영장", opt(
+            bg=["야외 수영장"], style=["수영복·비치웨어"], color=["화이트"],
+            material=["바디 핏"], pose=["선베드 휴식"], shot=["무릎 위(니 샷)"],
+            mood=["당당·섹시함"], light=["오후 햇살"], texture=["고화질 화보"])),
+        ("해변 노을 전신", "휴양·수영장", opt(
+            bg=["해변·리조트"], style=["원피스·드레스"], color=["크림·베이지"],
+            material=["실크·새틴"], pose=["걷는 스냅"], shot=["눈높이 전신"],
+            mood=["시크한 무드"], light=["노을(골든아워)"], texture=["실사 스냅(필름)"])),
+        ("호텔 테라스 골든아워", "화보·무드", opt(
+            bg=["호텔 테라스"], style=["오피스·블레이저"], color=["버건디·레드"],
+            material=["실크·새틴"], pose=["살짝 돌린 시선"], shot=["클로즈업"],
+            mood=["차분한 집중"], light=["노을(골든아워)"], texture=["고화질 화보"])),
+    ]
+    ref = {"id": "portrait", "label": "기준 초상화", "file": "shakim_portrait_v3.png",
+           "url": "assets/ref-portrait.jpg"}
+    for i, (name, category, options) in enumerate(presets):
+        stamp = now_iso()
+        conn.execute(
+            "INSERT OR REPLACE INTO presets(id,name,category,options,prompt,ref,sort,created_at,updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?)",
+            ("p_%02d" % (i + 1), name, category,
+             json.dumps(options, ensure_ascii=False), assemble(options, cat),
+             json.dumps(ref, ensure_ascii=False), i, stamp, stamp))
+
+    gallery = [
+        ("g_01", "홈웨어 소파 스냅", "assets/look-home-01.jpg", 1,
+         "2026-12-11T17:42:00+09:00", opt(
+             bg=["거실 소파"], style=["홈웨어·니트"], color=["크림·베이지"],
+             material=["포근한 니트"], pose=["앉아서 기대기"], shot=["허리 위(웨이스트)"],
+             mood=["나른·몽환적"], light=["실내 무드등"], texture=["자연스러운 피부"])),
+        ("g_02", "모닝 셔츠 데일리", "assets/look-morning-02.jpg", 0,
+         "2026-12-11T17:44:00+09:00", opt(
+             bg=["집·침실"], style=["모닝 셔츠"], color=["화이트"], material=["루즈·오버핏"],
+             pose=["기지개·스트레칭"], shot=["눈높이 전신"], mood=["밝고 생기 있는 미소"],
+             light=["아침 자연광"], texture=["실사 스냅(필름)"])),
+        ("g_03", "카페 창가 시스루", "assets/look-sheer-03.jpg", 1,
+         "2026-12-11T17:48:00+09:00", opt(
+             bg=["카페 창가"], style=["시스루 블라우스"], color=["화이트"],
+             material=["하늘거리는 시스루"], pose=["턱 괴고 웃기"], shot=["상반신(바스트)"],
+             mood=["청순·자연스러움"], light=["오후 햇살"], texture=["배경 흐림(아웃포커싱)"])),
+        ("g_04", "리조트 수영장 선베드", "assets/look-pool-04.jpg", 0,
+         "2026-11-26T20:55:00+09:00", opt(
+             bg=["야외 수영장"], style=["수영복·비치웨어"], color=["화이트"],
+             material=["바디 핏"], pose=["선베드 휴식"], shot=["무릎 위(니 샷)"],
+             mood=["당당·섹시함"], light=["오후 햇살"], texture=["고화질 화보"])),
+        ("g_05", "해변 노을 전신", "assets/look-beach-05.jpg", 0,
+         "2026-12-11T05:33:00+09:00", opt(
+             bg=["해변·리조트"], style=["원피스·드레스"], color=["크림·베이지"],
+             material=["실크·새틴"], pose=["걷는 스냅"], shot=["눈높이 전신"],
+             mood=["시크한 무드"], light=["노을(골든아워)"], texture=["실사 스냅(필름)"])),
+    ]
+    for gid, title, image, fav, created, options in gallery:
+        conn.execute(
+            "INSERT OR REPLACE INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
+            "options,prompt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (gid, "", title, "", "done", fav, image, json.dumps(ref, ensure_ascii=False),
+             json.dumps(options, ensure_ascii=False), assemble(options, cat), created, created))
+
+    jset(conn, "seeded", True)
+    conn.commit()
+
+
+init_db()
+
+
+def title_from_options(options, cat):
+    """선택한 칩 이름을 앞에서 두 개만 붙여 갤러리 제목을 만든다."""
+    labels = []
+    for g in cat:
+        ids = set((options or {}).get(g["key"]) or [])
+        texts = [c["text"] for c in g["chips"] if c["id"] in ids]
+        if texts:
+            labels.append(texts[0])
+    return " · ".join(labels[:2]) if labels else "새 요청"
+
+
+# ---------------------------------------------------------------- 라우트
+
+@app.get("/")
+def index_page():
+    path = os.path.join(BASE, "index.html")
+    if not os.path.isfile(path):
+        return jsonify(ok=False, error="index_not_found"), 404
+    return send_file(path, mimetype="text/html", max_age=0)
+
+
+@app.get("/assets/<name>")
+def asset_file(name):
+    """기본 참조 이미지·갤러리 씨앗 사진(assets/*.jpg)을 내보낸다."""
+    if not IMG_NAME_RE.match(name or ""):
+        return jsonify(ok=False, error="bad_name"), 404
+    path = os.path.join(ASSETS_DIR, name)
+    if not os.path.isfile(path):
+        return jsonify(ok=False, error="not_found"), 404
+    return send_file(path, max_age=3600)
+
+
+@app.get("/api/load")
+def api_load():
+    conn = db()
+    try:
+        seed(conn)
+        cat = catalog(conn)
+        rows = conn.execute(
+            "SELECT * FROM gallery ORDER BY created_at DESC LIMIT ?", (GALLERY_PAGE,)).fetchall()
+        total = conn.execute("SELECT COUNT(*) c FROM gallery").fetchone()["c"]
+        presets = conn.execute(
+            "SELECT * FROM presets ORDER BY sort, created_at").fetchall()
+        return jsonify(
+            groups=cat,
+            presets=[preset_json(r) for r in presets],
+            gallery=[gallery_json(r) for r in rows],
+            gallery_total=total,
+            gallery_page=GALLERY_PAGE,
+            preset_categories=PRESET_CATEGORIES,
+            refs=refs_list(conn),
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/api/gallery")
+def api_gallery():
+    try:
+        limit = min(max(int(request.args.get("limit", 20)), 1), 60)
+    except (TypeError, ValueError):
+        limit = 20
+    before = request.args.get("before") or ""
+    conn = db()
+    try:
+        if before:
+            rows = conn.execute(
+                "SELECT * FROM gallery WHERE created_at < ? ORDER BY created_at DESC LIMIT ?",
+                (before, limit)).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM gallery ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        total = conn.execute("SELECT COUNT(*) c FROM gallery").fetchone()["c"]
+        return jsonify(items=[gallery_json(r) for r in rows], total=total)
+    finally:
+        conn.close()
+
+
+@app.post("/api/gallery")
+def api_gallery_create():
+    body = request.get_json(silent=True) or {}
+    prompt = (body.get("prompt") or "")[:4000]
+    options = body.get("options") or {}
+    ref = body.get("ref")
+    status = body.get("status") or "done"
+    client_id = (body.get("client_id") or "")[:64]
+    conn = db()
+    try:
+        cat = catalog(conn)
+        now = now_iso()
+        if status == "pending" and client_id:
+            row = conn.execute(
+                "SELECT id FROM gallery WHERE client_id=? AND status='pending' "
+                "ORDER BY created_at DESC LIMIT 1", (client_id,)).fetchone()
+            if row:
+                conn.execute(
+                    "UPDATE gallery SET options=?, prompt=?, ref=?, updated_at=? WHERE id=?",
+                    (json.dumps(options, ensure_ascii=False), prompt,
+                     json.dumps(ref, ensure_ascii=False) if ref else None, now, row["id"]))
+                conn.commit()
+                out = conn.execute("SELECT * FROM gallery WHERE id=?", (row["id"],)).fetchone()
+                return jsonify(ok=True, item=gallery_json(out))
+
+        gid = "g_" + uuid.uuid4().hex[:12]
+        title = (body.get("title") or "").strip()[:80]
+        if not title:
+            labels = []
+            for g in cat:
+                ids = set(options.get(g["key"]) or [])
+                texts = [c["text"] for c in g["chips"] if c["id"] in ids]
+                if texts:
+                    labels.append(texts[0])
+            title = " · ".join(labels[:2]) if labels else "새 요청"
+        image = None
+        if body.get("image_b64"):
+            raw = decode_data_url(body["image_b64"])
+            if raw:
+                name = store_image(raw, "g")
+                if name:
+                    image = "api/image/" + name
+                    status = "done" if status == "pending" else status
+        created = now
+        conn.execute(
+            "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,options,prompt,"
+            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (gid, client_id, title, (body.get("memo") or "")[:1000], status,
+             1 if body.get("favorite") else 0, image,
+             json.dumps(ref, ensure_ascii=False) if ref else None,
+             json.dumps(options, ensure_ascii=False), prompt, created, now))
+        conn.commit()
+        row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
+        return jsonify(ok=True, item=gallery_json(row))
+    finally:
+        conn.close()
+
+
+@app.post("/api/gallery/<gid>")
+def api_gallery_update(gid):
+    body = request.get_json(silent=True) or {}
+    conn = db()
+    try:
+        row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
+        if not row:
+            return jsonify(ok=False, error="not_found"), 404
+        sets, vals = [], []
+        for field in ("title", "memo", "status"):
+            if field in body and body[field] is not None:
+                sets.append("%s=?" % field)
+                vals.append(str(body[field])[:1000])
+        if "favorite" in body:
+            sets.append("favorite=?")
+            vals.append(1 if body["favorite"] else 0)
+        if "options" in body and body["options"] is not None:
+            sets.append("options=?")
+            vals.append(json.dumps(body["options"], ensure_ascii=False))
+        if "prompt" in body and body["prompt"] is not None:
+            sets.append("prompt=?")
+            vals.append(str(body["prompt"])[:4000])
+        if "english_prompt" in body and body["english_prompt"] is not None:
+            sets.append("english_prompt=?")
+            vals.append(str(body["english_prompt"])[:4000])
+        if "ref" in body:
+            sets.append("ref=?")
+            vals.append(json.dumps(body["ref"], ensure_ascii=False) if body["ref"] else None)
+        if body.get("image_b64"):
+            raw = decode_data_url(body["image_b64"])
+            name = store_image(raw, "g") if raw else None
+            if not name:
+                return jsonify(ok=False, error="bad_image"), 400
+            delete_image_file(row["image"])
+            sets.append("image=?")
+            vals.append("api/image/" + name)
+            if not body.get("status"):
+                sets.append("status=?")
+                vals.append("done")
+        if not sets:
+            return jsonify(ok=True, item=gallery_json(row))
+        sets.append("updated_at=?")
+        vals.append(now_iso())
+        vals.append(gid)
+        conn.execute("UPDATE gallery SET %s WHERE id=?" % ", ".join(sets), vals)
+        conn.commit()
+        out = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
+        return jsonify(ok=True, item=gallery_json(out))
+    finally:
+        conn.close()
+
+
+@app.post("/api/gallery/<gid>/delete")
+def api_gallery_delete(gid):
+    conn = db()
+    try:
+        row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
+        if not row:
+            return jsonify(ok=False, error="not_found"), 404
+        delete_image_file(row["image"])
+        conn.execute("DELETE FROM gallery WHERE id=?", (gid,))
+        conn.commit()
+        return jsonify(ok=True, deleted=gid)
+    finally:
+        conn.close()
+
+
+@app.get("/api/presets")
+def api_presets():
+    conn = db()
+    try:
+        seed(conn)
+        rows = conn.execute("SELECT * FROM presets ORDER BY sort, created_at").fetchall()
+        return jsonify(items=[preset_json(r) for r in rows])
+    finally:
+        conn.close()
+
+
+@app.post("/api/presets")
+def api_presets_create():
+    body = request.get_json(silent=True) or {}
+    name = (body.get("name") or "").strip()[:60]
+    if not name:
+        return jsonify(ok=False, error="name_required"), 400
+    category = body.get("category") if body.get("category") in PRESET_CATEGORIES else "내 프리셋"
+    options = body.get("options") or {}
+    conn = db()
+    try:
+        cat = catalog(conn)
+        prompt = (body.get("prompt") or "").strip()[:4000] or assemble(options, cat)
+        ref = body.get("ref")
+        pid = "p_" + uuid.uuid4().hex[:10]
+        now = now_iso()
+        order = conn.execute("SELECT COALESCE(MAX(sort),0)+1 s FROM presets").fetchone()["s"]
+        conn.execute(
+            "INSERT INTO presets(id,name,category,options,prompt,ref,sort,created_at,updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?)",
+            (pid, name, category, json.dumps(options, ensure_ascii=False), prompt,
+             json.dumps(ref, ensure_ascii=False) if ref else None, order, now, now))
+        conn.commit()
+        row = conn.execute("SELECT * FROM presets WHERE id=?", (pid,)).fetchone()
+        return jsonify(ok=True, item=preset_json(row))
+    finally:
+        conn.close()
+
+
+@app.post("/api/presets/<pid>")
+def api_presets_update(pid):
+    body = request.get_json(silent=True) or {}
+    conn = db()
+    try:
+        row = conn.execute("SELECT * FROM presets WHERE id=?", (pid,)).fetchone()
+        if not row:
+            return jsonify(ok=False, error="not_found"), 404
+        name = (body.get("name") or row["name"] or "").strip()[:60]
+        category = body.get("category") or row["category"]
+        if category not in PRESET_CATEGORIES:
+            category = "내 프리셋"
+        options = body.get("options")
+        options = json.loads(row["options"]) if options is None and row["options"] else (options or {})
+        prompt = body.get("prompt")
+        if prompt is None:
+            if "options" in body:
+                prompt = assemble(options, catalog(conn))
+            else:
+                prompt = row["prompt"] or ""
+        ref = body.get("ref", jloads(row["ref"]))
+        conn.execute(
+            "UPDATE presets SET name=?, category=?, options=?, prompt=?, ref=?, updated_at=?"
+            " WHERE id=?",
+            (name, category, json.dumps(options, ensure_ascii=False), str(prompt)[:4000],
+             json.dumps(ref, ensure_ascii=False) if ref else None, now_iso(), pid))
+        conn.commit()
+        out = conn.execute("SELECT * FROM presets WHERE id=?", (pid,)).fetchone()
+        return jsonify(ok=True, item=preset_json(out))
+    finally:
+        conn.close()
+
+
+@app.post("/api/presets/<pid>/delete")
+def api_presets_delete(pid):
+    conn = db()
+    try:
+        conn.execute("DELETE FROM presets WHERE id=?", (pid,))
+        conn.commit()
+        return jsonify(ok=True, deleted=pid)
+    finally:
+        conn.close()
+
+
+@app.get("/api/chips")
+def api_chips():
+    conn = db()
+    try:
+        return jsonify(groups=catalog(conn))
+    finally:
+        conn.close()
+
+
+@app.post("/api/chips")
+def api_chips_save():
+    body = request.get_json(silent=True) or {}
+    groups = body.get("groups")
+    if not isinstance(groups, list) or not groups:
+        return jsonify(ok=False, error="bad_groups"), 400
+    clean = []
+    for gi, g in enumerate(groups[:12]):
+        if not isinstance(g, dict):
+            continue
+        key = re.sub(r"[^a-z0-9_]", "", str(g.get("key") or "cat%d" % gi))[:20]
+        chips = []
+        for ci, c in enumerate((g.get("chips") or [])[:60]):
+            if not isinstance(c, dict):
+                continue
+            text = str(c.get("text") or "").strip()[:40]
+            if not text:
+                continue
+            cid = re.sub(r"[^A-Za-z0-9_-]", "", str(c.get("id") or ""))[:40] or \
+                "%s-x%02d" % (key, ci + 1)
+            item = {"id": cid, "text": text}
+            desc = str(c.get("desc") or "").strip()[:300]
+            if desc:
+                item["desc"] = desc
+            chips.append(item)
+        if not chips:
+            continue
+        clean.append({"key": key, "label": str(g.get("label") or key)[:30],
+                      "hint": str(g.get("hint") or "")[:20], "order": gi, "chips": chips})
+    if not clean:
+        return jsonify(ok=False, error="empty"), 400
+    conn = db()
+    try:
+        jset(conn, "catalog", clean)
+        conn.commit()
+        return jsonify(ok=True, groups=clean)
+    finally:
+        conn.close()
+
+
+@app.get("/api/refs")
+def api_refs():
+    conn = db()
+    try:
+        return jsonify(items=refs_list(conn))
+    finally:
+        conn.close()
+
+
+@app.post("/api/refs")
+def api_refs_add():
+    body = request.get_json(silent=True) or {}
+    raw = decode_data_url(body.get("data_url"))
+    if not raw:
+        return jsonify(ok=False, error="bad_image"), 400
+    name = store_image(raw, "ref")
+    if not name:
+        return jsonify(ok=False, error="too_large"), 413
+    label = (body.get("label") or "내 사진").strip()[:40] or "내 사진"
+    rid = "r_" + uuid.uuid4().hex[:10]
+    conn = db()
+    try:
+        conn.execute("INSERT INTO refs(id,label,file,created_at) VALUES(?,?,?,?)",
+                     (rid, label, name, now_iso()))
+        conn.commit()
+        return jsonify(ok=True, item={
+            "id": rid, "label": label, "sub": name,
+            "url": "api/image/" + name, "file": name, "builtin": False})
+    finally:
+        conn.close()
+
+
+@app.post("/api/refs/<rid>/rename")
+def api_refs_rename(rid):
+    body = request.get_json(silent=True) or {}
+    label = (body.get("label") or "").strip()[:40]
+    if not label:
+        return jsonify(ok=False, error="empty_label"), 400
+    conn = db()
+    try:
+        builtin_ids = {r["id"] for r in BUILTIN_REFS if r["id"] != "none"}
+        if rid in builtin_ids:
+            labels = dict(jget(conn, "custom_ref_labels", {}) or {})
+            labels[rid] = label
+            jset(conn, "custom_ref_labels", labels)
+            conn.commit()
+            return jsonify(ok=True, id=rid, label=label)
+        row = conn.execute("SELECT * FROM refs WHERE id=?", (rid,)).fetchone()
+        if not row:
+            return jsonify(ok=False, error="not_found"), 404
+        conn.execute("UPDATE refs SET label=? WHERE id=?", (label, rid))
+        conn.commit()
+        return jsonify(ok=True, id=rid, label=label)
+    finally:
+        conn.close()
+
+
+@app.post("/api/refs/<rid>/delete")
+def api_refs_delete(rid):
+    conn = db()
+    try:
+        builtin_ids = {r["id"] for r in BUILTIN_REFS if r["id"] != "none"}
+        if rid in builtin_ids:
+            hidden = list(jget(conn, "hidden_builtin_refs", []) or [])
+            if rid not in hidden:
+                hidden.append(rid)
+                jset(conn, "hidden_builtin_refs", hidden)
+                conn.commit()
+            return jsonify(ok=True, deleted=rid)
+        row = conn.execute("SELECT * FROM refs WHERE id=?", (rid,)).fetchone()
+        if not row:
+            return jsonify(ok=False, error="not_found"), 404
+        delete_image_file("api/image/" + row["file"])
+        conn.execute("DELETE FROM refs WHERE id=?", (rid,))
+        conn.commit()
+        return jsonify(ok=True, deleted=rid)
+    finally:
+        conn.close()
+
+
+@app.get("/api/image_b64/<name>")
+def api_image_b64(name):
+    if not IMG_NAME_RE.match(name or ""):
+        return jsonify(ok=False, error="bad_name"), 404
+    path = os.path.join(FILES_DIR, name)
+    if not os.path.isfile(path):
+        return jsonify(ok=False, error="not_found"), 404
+    with open(path, "rb") as f:
+        data = f.read()
+    return jsonify(ok=True, b64=base64.b64encode(data).decode("ascii"))
+
+
+@app.get("/api/image/<name>")
+def api_image(name):
+    if not IMG_NAME_RE.match(name or ""):
+        return jsonify(ok=False, error="bad_name"), 404
+    path = os.path.join(FILES_DIR, name)
+    if not os.path.isfile(path):
+        return jsonify(ok=False, error="not_found"), 404
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return jsonify(ok=False, error="not_found"), 404
+    if size <= MAX_IMAGE_BYTES:
+        with open(path, "rb") as f:
+            data = f.read()
+        if request.args.get("b64") == "1":
+            return jsonify(ok=True, b64=base64.b64encode(data).decode("ascii"))
+        return Response(data, mimetype=_mimetype(data),
+                        headers={"Cache-Control": "public, max-age=3600"})
+    with open(path, "rb") as f:
+        raw = f.read()
+    smaller = shrink_jpeg(raw)
+    if not smaller:
+        return jsonify(ok=False, error="too_large"), 413
+    try:
+        with open(path, "wb") as f:
+            f.write(smaller)
+    except OSError:
+        pass
+    return Response(smaller, mimetype=_mimetype(smaller),
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+# ---------------------------------------------------------------- 생성(Forge)
+#
+#   POST /api/generate  ──▶  갤러리에 'generating' 줄 생성 후 바로 응답
+#                             └─ 백그라운드 스레드: 번역 → Forge txt2img → 파일 저장 → 'done'
+#   화면은 GET /api/gallery 를 3초마다 훑어(poll) 상태가 바뀌면 카드를 다시 그린다.
+
+DEFAULT_MODEL_TYPE = (os.environ.get("DEFAULT_MODEL_TYPE") or "sdxl").strip().lower()
+if DEFAULT_MODEL_TYPE not in ("flux", "sdxl"):
+    DEFAULT_MODEL_TYPE = "sdxl"
+
+REACTOR_ENABLED = (os.environ.get("REACTOR_ENABLED") or "1").strip() not in ("0", "false", "False")
+REACTOR_MODEL = (os.environ.get("REACTOR_MODEL") or "inswapper_128.onnx").strip()
+REACTOR_SCRIPT_NAME = (os.environ.get("REACTOR_SCRIPT_NAME") or "reactor").strip()
+try:
+    REACTOR_RESTORE_VISIBILITY = float(os.environ.get("REACTOR_RESTORE_VISIBILITY") or 1.0)
+except ValueError:
+    REACTOR_RESTORE_VISIBILITY = 1.0
+
+try:
+    GENERATION_TIMEOUT = int(os.environ.get("FORGE_TIMEOUT") or 900)
+except ValueError:
+    GENERATION_TIMEOUT = 900
+try:
+    TRANSLATE_TIMEOUT = int(os.environ.get("TRANSLATE_TIMEOUT") or 90)
+except ValueError:
+    TRANSLATE_TIMEOUT = 90
+try:
+    STALE_JOB_MINUTES = int(os.environ.get("STALE_JOB_MINUTES") or 30)
+except ValueError:
+    STALE_JOB_MINUTES = 30
+
+
+def forge_api_url():
+    return forge_client.api_url_from_env()
+
+
+def resolve_ref_image(ref):
+    """참조 이미지(ref)를 이 PC의 실제 파일 경로로 바꿉니다. ReActor 의 얼굴 원본으로 씁니다.
+
+    - 기본 참조(portrait, look-*)  : 앱 폴더의 assets/*.jpg
+    - 사용자가 올린 참조          : 데이터 폴더의 files/*.jpg|png
+    - 'none'/없음                : None → ReActor 없이 텍스트만으로 생성
+    """
+    if not isinstance(ref, dict):
+        return None
+    rid = str(ref.get("id") or "").strip()
+    if not rid or rid == "none":
+        return None
+
+    builtin = next((b for b in BUILTIN_REFS if b["id"] == rid), None)
+    if builtin:
+        url = builtin.get("url") or ""
+        if url.startswith("assets/"):
+            path = os.path.join(ASSETS_DIR, os.path.basename(url))
+            if os.path.isfile(path):
+                return path
+        return None
+
+    name = os.path.basename(str(ref.get("file") or ""))
+    if not name:
+        url = str(ref.get("url") or "")
+        if url.startswith("api/image/"):
+            name = os.path.basename(url)
+    if name and IMG_NAME_RE.match(name):
+        path = os.path.join(FILES_DIR, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _generation_settings(body):
+    """화면에서 보낸 생성 설정을 검증하고 기본값을 채웁니다."""
+    model_type = str(body.get("model_type") or "").strip().lower()
+    if model_type not in ("flux", "sdxl"):
+        model_type = DEFAULT_MODEL_TYPE
+
+    provider = str(body.get("translator") or "").strip().lower()
+    if provider not in ("nim", "gemini", "none"):
+        provider = (os.environ.get("TRANSLATOR") or "").strip().lower()
+    if provider not in ("nim", "gemini", "none"):
+        provider = ("nim" if translator.has_key("nim")
+                    else ("gemini" if translator.has_key("gemini") else "none"))
+
+    restore_face = str(body.get("restore_face") or "").strip()
+    if restore_face not in ("None", "CodeFormer"):
+        restore_face = (os.environ.get("REACTOR_RESTORE_FACE") or "None").strip()
+    if restore_face not in ("None", "CodeFormer"):
+        restore_face = "None"
+
+    seed = body.get("seed", -1)
+    try:
+        seed = int(seed)
+    except (TypeError, ValueError):
+        seed = -1
+
+    return {"model_type": model_type, "translator": provider,
+            "restore_face": restore_face, "seed": seed}
+
+
+def _set_gallery(gid, **fields):
+    if not fields:
+        return
+    sets = ["%s=?" % key for key in fields]
+    vals = list(fields.values())
+    sets.append("updated_at=?")
+    vals.append(now_iso())
+    vals.append(gid)
+    conn = db()
+    try:
+        conn.execute("UPDATE gallery SET %s WHERE id=?" % ", ".join(sets), vals)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _run_generation(job):
+    """번역 → Forge 호출 → 결과 저장. (영문 프롬프트, 기록용 메모, 이미지 경로) 를 돌려줍니다."""
+    api_url = forge_api_url()
+    model_type = job["model_type"]
+
+    # Forge 가 꺼져 있거나 모델이 없으면 번역(크레딧)보다 먼저 멈춥니다.
+    forge_client.ensure_forge_ready(api_url)
+    checkpoint = forge_client.resolve_checkpoint(api_url, forge_client.checkpoint_for(model_type))
+
+    korean = (job.get("prompt") or "").strip()
+    if job["translator"] == "none":
+        english = korean
+        provider_note = "번역 없이"
+    else:
+        english, provider_note = translator.translate(
+            korean, model_type, job["translator"], timeout=TRANSLATE_TIMEOUT)
+    english = (english or "").strip()
+    if not english:
+        raise RuntimeError("영문 프롬프트가 비었습니다. 프롬프트를 조금 더 자세히 써 보세요.")
+
+    # 참조 이미지가 있으면 ReActor 를 alwayson_scripts 로 붙입니다.
+    reactor_args = None
+    script_name = None
+    ref_path = resolve_ref_image(job.get("ref")) if REACTOR_ENABLED else None
+    if ref_path:
+        with open(ref_path, "rb") as f:
+            source_b64 = base64.b64encode(f.read()).decode("ascii")
+        script_name = forge_client.find_reactor_script(api_url) or REACTOR_SCRIPT_NAME
+        reactor_args = forge_client.build_reactor_args(
+            source_b64, job["restore_face"], REACTOR_RESTORE_VISIBILITY, REACTOR_MODEL)
+
+    payload = forge_client.build_payload(
+        english, model_type, checkpoint=checkpoint, seed=job.get("seed", -1),
+        reactor_args=reactor_args, script_name=script_name)
+    data = forge_client.txt2img(api_url, payload, GENERATION_TIMEOUT)
+
+    images = data.get("images") or []
+    if not images:
+        raise RuntimeError("Forge가 이미지를 돌려주지 않았습니다(images 비어 있음).")
+    raw = base64.b64decode(str(images[0]).split(",", 1)[-1])
+    name = store_image(raw, "g")
+    if not name:
+        raise RuntimeError("생성된 이미지를 저장하지 못했습니다.")
+
+    info = forge_client.parse_info(data)
+    memo_bits = ["Flux.1" if model_type == "flux" else "SDXL", provider_note]
+    seed_used = info.get("seed")
+    if seed_used is not None:
+        memo_bits.append("seed %s" % seed_used)
+    memo_bits.append("ReActor %s" % (job["restore_face"] if reactor_args else "없음"))
+    return english, " · ".join(memo_bits)[:500], "api/image/" + name
+
+
+def _generation_job(job):
+    """백그라운드 스레드 본체. 무슨 일이 있어도 갤러리 상태는 done/error 로 끝냅니다."""
+    gid = job["gid"]
+    try:
+        english, memo, image = _run_generation(job)
+    except (ForgeError, TranslateError) as exc:
+        _set_gallery(gid, status="error", memo=str(exc)[:500])
+        return
+    except Exception as exc:      # noqa: BLE001 — 어떤 오류든 카드에 이유를 남긴다
+        _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
+        return
+    _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
+
+
+def reap_stale_jobs():
+    """앱이 꺼진 사이 끝나지 못한 생성 줄을 'error' 로 정리합니다."""
+    cutoff = (datetime.now(KST) - timedelta(minutes=STALE_JOB_MINUTES)).isoformat(timespec="seconds")
+    conn = db()
+    try:
+        rows = conn.execute(
+            "SELECT id, updated_at FROM gallery WHERE status IN ('generating','pending')").fetchall()
+        for row in rows:
+            if (row["updated_at"] or "") < cutoff:
+                conn.execute(
+                    "UPDATE gallery SET status='error', memo=?, updated_at=? WHERE id=?",
+                    ("앱이 다시 시작되면서 생성이 중단되었습니다.", now_iso(), row["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@app.get("/api/status")
+def api_status():
+    """Forge 연결·ReActor·번역 키 상태를 화면 위에 한 줄로 보여 주기 위한 정보."""
+    api_url = forge_api_url()
+    out = {
+        "forge_url": api_url,
+        "forge_ok": False,
+        "error": "",
+        "reactor": {"found": False, "name": None},
+        "keys": {"nim": translator.has_key("nim"), "gemini": translator.has_key("gemini")},
+        "models": {
+            "flux": forge_client.checkpoint_for("flux"),
+            "sdxl": forge_client.checkpoint_for("sdxl"),
+        },
+        "defaults": {"model_type": DEFAULT_MODEL_TYPE},
+    }
+    try:
+        forge_client.ensure_forge_ready(api_url, timeout=5)
+        out["forge_ok"] = True
+        name = forge_client.find_reactor_script(api_url, timeout=5)
+        out["reactor"] = {"found": bool(name), "name": name}
+    except ForgeError as exc:
+        out["error"] = str(exc)
+    return jsonify(ok=True, **out)
+
+
+@app.post("/api/generate")
+def api_generate():
+    """생성 요청. 갤러리에 'generating' 줄을 만들고 바로 돌려준 뒤 백그라운드에서 만듭니다."""
+    body = request.get_json(silent=True) or {}
+    options = body.get("options") if isinstance(body.get("options"), dict) else {}
+    ref = body.get("ref") if isinstance(body.get("ref"), dict) else None
+    client_id = (body.get("client_id") or "")[:64]
+    settings = _generation_settings(body)
+
+    conn = db()
+    try:
+        cat = catalog(conn)
+        prompt = (body.get("prompt") or "").strip()[:4000] or assemble(options, cat)
+        title = (body.get("title") or "").strip()[:80] or title_from_options(options, cat)
+        gid = "g_" + uuid.uuid4().hex[:12]
+        now = now_iso()
+        memo = "%s · %s · ReActor %s" % (
+            "Flux.1" if settings["model_type"] == "flux" else "SDXL",
+            "번역 없이" if settings["translator"] == "none" else settings["translator"].upper(),
+            settings["restore_face"])
+        conn.execute(
+            "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
+            "options,prompt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (gid, client_id, title, memo, "generating", 0, None,
+             json.dumps(ref, ensure_ascii=False) if ref else None,
+             json.dumps(options, ensure_ascii=False), prompt, now, now))
+        conn.commit()
+        row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
+        item = gallery_json(row)
+    finally:
+        conn.close()
+
+    job = {
+        "gid": gid,
+        "prompt": prompt,
+        "options": options,
+        "ref": ref,
+        "model_type": settings["model_type"],
+        "translator": settings["translator"],
+        "restore_face": settings["restore_face"],
+        "seed": settings["seed"],
+    }
+    threading.Thread(target=_generation_job, args=(job,),
+                     name="gen-%s" % gid, daemon=True).start()
+    return jsonify(ok=True, item=item, settings=settings)
+
+
+@app.get("/api/health")
+def api_health():
+    conn = db()
+    try:
+        counts = {
+            "gallery": conn.execute("SELECT COUNT(*) c FROM gallery").fetchone()["c"],
+            "presets": conn.execute("SELECT COUNT(*) c FROM presets").fetchone()["c"],
+            "refs": conn.execute("SELECT COUNT(*) c FROM refs").fetchone()["c"],
+        }
+    finally:
+        conn.close()
+    return jsonify(ok=True, data_dir=DATA_DIR, counts=counts, now=now_iso())
+
+
+@app.errorhandler(413)
+def too_large(_e):
+    return jsonify(ok=False, error="payload_too_large"), 413
+
+
+if __name__ == "__main__":
+    # 지난번에 꺼진 사이 'generating' 으로 남은 줄을 정리하고 시작합니다.
+    reap_stale_jobs()
+    try:
+        port = int(os.environ.get("PORT") or 5000)
+    except ValueError:
+        port = 5000
+    host = (os.environ.get("HOST") or "127.0.0.1").strip()
+    print("[로컬 포토 스튜디오] Forge: %s" % forge_api_url())
+    print("[로컬 포토 스튜디오] 화면: http://%s:%d/   데이터: %s" % (host, port, DATA_DIR))
+    app.run(host=host, port=port, debug=False, threaded=True)

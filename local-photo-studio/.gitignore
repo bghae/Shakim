@@ -1,0 +1,21 @@
+# 키와 개인 파일은 절대 올리지 않습니다.
+.env
+.env.*
+!.env.example
+
+# 실행하면 생기는 것
+.venv/
+venv/
+__pycache__/
+*.pyc
+data/
+*.db
+*.db-wal
+*.db-shm
+outputs/
+scratch/
+*.log
+
+# 편집기
+.vscode/
+.idea/

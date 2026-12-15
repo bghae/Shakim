@@ -1,0 +1,6 @@
+# 로컬 포토 스튜디오 — 실행에 필요한 것만
+# Python 3.10 이상
+
+Flask>=3.0          # 화면 서버
+requests>=2.31      # Forge API / NIM / Gemini 호출
+Pillow>=10.0        # 이미지 저장·축소

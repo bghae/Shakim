@@ -1,0 +1,253 @@
+# 로컬 포토 스튜디오 (local-photo-studio)
+
+노트북에서 칩으로 프롬프트를 조립하고 **생성 요청**을 누르면, 같은 공유기에 있는 **데스크톱 PC의
+WebUI Forge** 가 사진을 만들어 주는 작은 웹 앱입니다. 화면·DB·갤러리는 노트북에서 돌고,
+GPU 일은 데스크톱이 합니다.
+
+```
+[ 노트북 ]  브라우저  http://127.0.0.1:5000
+              │  Flask 앱 (app.py)  ── 칩·프리셋·갤러리(SQLite), 참조 사진
+              │      ├─ 번역:  NVIDIA NIM (z-ai/glm-5.3-flash)  또는  Gemini
+              │      └─ 생성:  Forge API  http://192.168.45.47:7860/sdapi/v1/txt2img
+              ▼                     (+ ReActor 로 참조 사진의 얼굴 얹기)
+[ 데스크톱 ]  WebUI Forge ── SDXL(RealVisXL) / Flux.1(NF4)
+```
+
+- `김비서 포토 스튜디오` 미니앱을 기반으로, 데스크톱 Forge와 직접 통신하도록 고친 판입니다.
+- 참조 이미지를 고르면 Forge의 **ReActor**(얼굴 교체)가 `alwayson_scripts`로 자동으로 붙습니다.
+- `installation_guide/webui-forge-local/` 의 번역·프리셋·체크포인트 매칭 로직을 그대로 쓰고,
+  CLI 대신 웹 화면과 백그라운드 작업으로 감쌌습니다.
+
+---
+
+## 1. 준비물
+
+| | 필요한 것 |
+| --- | --- |
+| 데스크톱(Python/GPU) | WebUI Forge 설치 + 모델(SDXL·Flux) + **`--api --listen`** + 7860 포트 방화벽 허용 |
+| 데스크톱(확장) | **ReActor** 확장 + `inswapper_128.onnx` 모델 (얼굴 교체를 쓸 때만) |
+| 노트북 | Python 3.10+ (또는 [uv](https://docs.astral.sh/uv/)) |
+| 계정 | NVIDIA NIM 키(`nvapi-...`) 또는 Gemini 키 — 번역용, 둘 중 하나 |
+
+Forge 설치·모델 준비·API 켜는 방법은 [`../installation_guide/webui-forge-local/README.md`](../installation_guide/webui-forge-local/README.md)
+에 이미 정리되어 있습니다. 여기서는 **노트북에서 붙는 부분만** 더 설명합니다.
+
+---
+
+## 2. 데스크톱: Forge를 공유기에 열기
+
+`webui\webui-user.bat` 의 실행 인자를 이렇게 바꾸고 Forge를 다시 켭니다.
+
+```bat
+set COMMANDLINE_ARGS=--api --listen --ckpt-dir E:\models
+```
+
+- `--api` — `/sdapi/v1/*` API를 켭니다.
+- `--listen` — `127.0.0.1` 대신 `0.0.0.0` 에 열어 **같은 공유기의 다른 기기**가 붙을 수 있게 합니다.
+  켜면 콘솔에 `Running on local URL: http://0.0.0.0:7860` 이 찍힙니다.
+- `--ckpt-dir E:\models` — 체크포인트를 `E:\models\sdxl`, `E:\models\flux` 처럼 모아 둔 경우.
+
+### 2-1. Windows 방화벽에서 7860 허용 (관리자 명령 프롬프트)
+
+```bat
+netsh advfirewall firewall add rule name="WebUI Forge 7860" dir=in action=allow protocol=TCP localport=7860 remoteip=192.168.45.0/24
+```
+
+- `remoteip` 를 **같은 공유기 대역으로 제한**합니다. 집·사무실 LAN 밖에서 열리지 않게 하려면 꼭 넣으세요.
+- 규칙을 지울 때: `netsh advfirewall firewall delete rule name="WebUI Forge 7860"`
+- 공유기 대역이 다르면(예: `192.168.0.x`) 주소를 그에 맞게 바꿉니다.
+
+### 2-2. 데스크톱 IP 확인
+
+명령 프롬프트에서 `ipconfig` → `IPv4 주소` (예: `192.168.45.47`).
+공유기에서 DHCP로 받는 주소라 바뀔 수 있으니, 공유기 설정에서 **고정 IP(또는 DHCP 예약)** 로 묶어 두면 편합니다.
+
+### 2-3. 노트북에서 먼저 확인
+
+```bat
+curl http://192.168.45.47:7860/sdapi/v1/options
+```
+
+JSON이 나오면 성공입니다. `404` HTML이 나오면 `--api` 가 빠진 것이고, 연결 자체가 안 되면
+Forge가 꺼졌거나 `--listen`·방화벽 문제입니다.
+
+### 2-4. ReActor 확장 (얼굴 교체)
+
+1. Forge `Extensions` 탭 → `Install from URL` → `https://github.com/Gourieff/sd-webui-reactor`
+   (Forge 호환 포크를 쓰는 경우 그 저장소 주소를 넣습니다) → `Install` → `Apply and restart UI`.
+2. 얼굴 교체 모델 `inswapper_128.onnx` 를 확장 폴더의 `models` 안에 넣습니다
+   (예: `webui\extensions\sd-webui-reactor\models\inswapper_128.onnx`).
+3. Forge를 다시 켠 뒤, 앱 화면의 **Generate** 패널 상태 줄에 `ReActor 준비됨` 이 뜨는지 봅니다.
+   (`/sdapi/v1/script-info` 에 등록된 이름을 자동으로 찾아 씁니다)
+
+---
+
+## 3. 노트북: 설치와 실행
+
+```bat
+cd local-photo-studio
+run.bat
+```
+
+`run.bat` 이 하는 일:
+
+1. `.env` 가 없으면 `.env.example` 을 복사하고 메모장으로 열어 줍니다 → **`FORGE_API_URL` 과 API 키를 채우고 저장**하세요.
+2. `.venv` 를 만들고 `requirements.txt`(Flask·requests·Pillow)를 설치합니다. `uv` 가 있으면 uv로 설치합니다.
+3. 3초 뒤 브라우저로 `http://127.0.0.1:5000/` 을 열고 서버를 켭니다. 창을 닫으면 서버가 꺼집니다.
+
+### 3-1. `.env`
+
+```dotenv
+FORGE_API_URL=http://192.168.45.47:7860
+NVIDIA_API_KEY=nvapi-...        # 또는 GEMINI_API_KEY=...
+PORT=5000
+```
+
+전체 항목과 설명은 [`.env.example`](.env.example) 에 있습니다. 자주 쓰는 것만:
+
+| 항목 | 기본값 | 설명 |
+| --- | --- | --- |
+| `FORGE_API_URL` | `http://127.0.0.1:7860` | 데스크톱 Forge 주소 |
+| `DEFAULT_MODEL_TYPE` | `sdxl` | 화면에서 고른 값이 우선 |
+| `FLUX_CHECKPOINT` / `SDXL_CHECKPOINT` | `flux1-dev-bnb-nf4-v2` / `RealVisXL_V5.0_fp16` | 파일명만 적어도 됩니다 |
+| `NIM_MODEL` / `GEMINI_MODEL` | `z-ai/glm-5.3-flash` / `gemini-3.5-flash-lite` | 번역 모델 |
+| `NIM_MAX_TOKENS` | `1024` | 추론형 모델에서 번역문이 잘리면 `2048` |
+| `REACTOR_RESTORE_FACE` | `None` | `None` / `CodeFormer` |
+| `REACTOR_RESTORE_VISIBILITY` | `1.0` | 복원 강도 |
+| `FORGE_TIMEOUT` | `900` | 한 장 생성 제한 시간(초) |
+
+### 3-2. 손으로 실행
+
+```bat
+.venv\Scripts\python.exe app.py
+```
+
+`PORT` 를 바꿨다면 `http://127.0.0.1:<PORT>/` 로 엽니다.
+
+---
+
+## 4. 화면
+
+| 영역 | 하는 일 |
+| --- | --- |
+| **스튜디오** | 대상·배경·의상·포즈·샷·분위기 칩을 고르면 아래 **Request Brief** 에 한글 프롬프트가 자동으로 조립됩니다. 문장을 직접 고쳐도 됩니다(옵션대로 = 되돌리기). |
+| **Generate 패널** (오른쪽 위) | **생성 모델**(SDXL / Flux.1), **번역기**(NIM / Gemini / 번역 없이), **ReActor 얼굴 복원**(None / CodeFormer)을 고릅니다. 설정은 브라우저에 저장됩니다. 아래 상태 줄에 Forge 연결·ReActor·키 유무가 나오고, ** 누르면 다시 확인**합니다. |
+| **Reference** | 참조 이미지 선택. `참조 없음` 이 아니면 ReActor가 얼굴을 얹습니다. `+` 로 내 사진을 올릴 수 있습니다. |
+| **프리셋** | 자주 쓰는 조합 저장·불러오기. |
+| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인. |
+
+하단의 **생성 요청** 을 누르면 끝입니다. 채팅이 아니라 이 앱이 직접 데스크톱 Forge를 부릅니다.
+
+### 4-1. 생성이 흘러가는 순서
+
+1. `POST /api/generate` → 갤러리에 `status='generating'` 줄을 만들고 **즉시** 응답합니다.
+2. 백그라운드 스레드가
+   - Forge가 켜져 있는지, 체크포인트가 있는지 확인하고 (여기서 막히면 번역 크레딧을 쓰지 않습니다),
+   - 한글 프롬프트를 고른 번역기로 영문으로 바꾸고 (Flux=문장, SDXL=태그),
+   - 참조 이미지가 있으면 ReActor 인자를 붙여 `/sdapi/v1/txt2img` 를 호출하고,
+   - 돌아온 PNG를 `data/files/` 에 저장한 뒤 갤러리 줄을 `done` 으로 바꿉니다. 실패하면 `error` + 사유.
+3. 화면은 갤러리를 3초마다 다시 읽어 카드를 갱신합니다(최대 10분).
+
+---
+
+## 5. ReActor — 얼굴이 덜 닮게 나올 때
+
+ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지만, 그 과정에서 **원래 얼굴과
+조금 멀어집니다**. 그래서 이 앱의 기본값은 `None` 입니다(직접 써 보니 `None` 쪽이 더 닮았습니다).
+
+| 상황 | 바꿔 볼 것 |
+| --- | --- |
+| 얼굴은 닮았는데 피부·결이 거칠다 | `Restore Face` → `CodeFormer`, `REACTOR_RESTORE_VISIBILITY` 를 `0.6~0.8` 로 |
+| 얼굴이 덜 닮았다 | `Restore Face` → `None`. 참조 사진을 **얼굴이 크고 정면인 것**으로 |
+| 얼굴이 작아서 뭉개진다 | 샷을 클로즈업·상반신으로. ReActor는 작은 얼굴을 잘 못 살립니다 |
+| 참조 얼굴을 그대로 쓰고 싶다 | `REACTOR_ENABLED=0` 으로 끄고 텍스트만으로 생성 |
+
+참조 사진은 업로드해도 **원본 화질 그대로** 보관합니다(예전 미니앱의 150KB 축소 없음).
+
+---
+
+## 6. API 요약
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| GET | `/` | 화면(index.html) |
+| GET | `/assets/<name>` | 기본 참조·씨앗 사진 |
+| GET | `/api/load` | 칩 카탈로그·프리셋·갤러리·참조 목록 한 번에 |
+| GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `generating`/`done`/`error` |
+| POST | `/api/generate` | `{options, prompt, ref, model_type, translator, restore_face}` → `{ok, item}` |
+| GET | `/api/status` | Forge 연결·ReActor·번역 키 상태 |
+| GET | `/api/image/<name>` | 저장된 이미지(`?b64=1` 이면 base64) |
+| POST | `/api/refs` | 참조 이미지 업로드(`{label, data_url}`) |
+| GET/POST | `/api/presets`, `/api/chips` | 프리셋·칩 편집 |
+
+`POST /api/generate` 예시:
+
+```json
+{
+  "options": {"bg": ["bg-03"], "style": ["style-02"]},
+  "prompt": "카페 창가에 앉은 여성, 아침 자연광",
+  "ref": {"id": "portrait", "label": "기준 초상화", "url": "assets/ref-portrait.jpg"},
+  "model_type": "sdxl",
+  "translator": "nim",
+  "restore_face": "None"
+}
+```
+
+---
+
+## 7. 안 될 때
+
+| 증상 | 확인할 것 |
+| --- | --- |
+| 상태 줄: `Forge 연결 안 됨` | 데스크톱 Forge가 켜져 있는지, `FORGE_API_URL` 의 IP·포트, `--listen`, 방화벽 규칙(2-1) |
+| `API가 꺼져 있습니다(HTTP 404)` | `webui-user.bat` 에 `--api` 가 빠짐 |
+| `체크포인트 '...' 이(가) Forge 목록에 없습니다` | 모델 파일 위치. 목록에 뜨는 이름을 `.env` 의 `FLUX_CHECKPOINT`/`SDXL_CHECKPOINT` 에 |
+| `ReActor를 Forge에서 찾지 못했어요` | ReActor 확장 설치·재시작. 확장이 등록한 이름이 다르면 `.env` 의 `REACTOR_SCRIPT_NAME` |
+| `NIM이 키를 거부했습니다(401)` | `.env` 의 `NVIDIA_API_KEY` |
+| `NIM 응답이 비었습니다(finish_reason=length)` | `NIM_MAX_TOKENS=2048` |
+| 첫 생성이 몇 분씩 걸림 | 데스크톱에서 모델을 처음 올리는 시간. 두 번째부터 정상 속도 |
+| 결과가 새까맣게/뭉개짐 | Flux는 VAE·텍스트 인코더 설정(GGUF 구성), FP8 파일에 NF4를 걸지 않았는지 |
+| 생성이 계속 `생성 중` | Forge 콘솔 확인. 앱을 다시 켜면 30분 지난 줄은 `error` 로 정리됩니다 |
+
+---
+
+## 8. 보안
+
+- `--listen` 은 **같은 공유기 안의 모든 기기**에 Forge 화면·API를 엽니다. 인증이 없으니,
+  방화벽 `remoteip` 를 집 대역으로 제한하고 **공유기 포트 포워딩은 하지 마세요**.
+- `.env`(API 키)는 `.gitignore` 로 제외되어 있습니다. 저장소에는 `.env.example` 만 올립니다.
+- 앱 자체는 `127.0.0.1:5000` 에만 열립니다. 같은 공유기의 휴대폰에서도 열고 싶으면 `.env` 의
+  `HOST=0.0.0.0` 으로 바꾸되, 그때는 노트북 방화벽도 함께 확인하세요.
+
+---
+
+## 9. 테스트
+
+실제 Forge·API 키 없이, 모의 Forge/NIM 서버로 백엔드 전체 흐름을 확인합니다.
+
+```bat
+.venv\Scripts\python.exe tests\test_generation.py
+```
+
+- `/api/generate` 가 `generating` 으로 즉시 응답하는지
+- ReActor 포함/미포함 양쪽에서 payload 모양(`alwayson_scripts.reactor.args` 21개)
+- `Restore Face` `None`/`CodeFormer` 전달
+- Flux/SDXL 프리셋과 체크포인트 해시 제거 매칭
+- 번역 없이(영문 그대로) 모드
+- Forge 실패 시 `error` + 사유 기록
+- 업로드한 참조 사진이 ReActor 원본으로 들어가는지
+
+---
+
+## 10. 파일
+
+| 파일 | 역할 |
+| --- | --- |
+| `app.py` | Flask 서버, SQLite(칩·프리셋·갤러리·참조), `/api/generate` 와 백그라운드 생성 |
+| `translator.py` | NIM / Gemini 번역, 프롬프트 정리 |
+| `forge_client.py` | Forge API 클라이언트, 모델별 프리셋, 체크포인트 매칭, ReActor 인자 |
+| `index.html` | 화면 한 장(HTML/CSS/JS) |
+| `assets/` | 기본 참조 이미지·씨앗 사진 |
+| `run.bat` | Windows 실행(가상환경·패키지·브라우저) |
+| `tests/test_generation.py` | 모의 서버 기반 백엔드 테스트 |
+| `data/` | 실행하면 생기는 DB·사진 (git 제외) |

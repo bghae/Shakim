@@ -5,6 +5,7 @@
 
 | 폴더 | 무엇인가 | 시작하기 |
 |---|---|---|
+| [`local-photo-studio/`](local-photo-studio/) | 노트북에서 칩으로 프롬프트를 조립해 **생성 요청**을 누르면, 같은 공유기의 데스크톱 **WebUI Forge**(SDXL / Flux.1)가 사진을 만들어 주는 웹 앱. 한글 프롬프트를 NIM/Gemini로 영문 번역하고, 참조 이미지가 있으면 **ReActor**로 얼굴을 얹는다 (Flask + SQLite) | `cd local-photo-studio` → `run.bat` → `.env` 에 `FORGE_API_URL`·키 입력 → 화면 `http://127.0.0.1:5000/` |
 | [`nim-model-compare/`](nim-model-compare/) | NVIDIA NIM에 올라온 여러 모델에 같은 질문을 보내 응답·속도·토큰·품질 점수를 비교하는 대화형 CLI (Python) | `cd nim-model-compare` → `run.bat` (Windows) 또는 `python main.py` |
 | [`dsh-experiments/`](dsh-experiments/) | deepseek-harness(dsh)의 플러그인 조합·컨텍스트 제어를 실험하는 `--patch` 오버레이와 해설 (YAML/Markdown) | `cd dsh-experiments` → `README.md` → `dsh --profile web --patch overlays/03-spill-4000.patch.yml` |
 | [`wepocketmodel/`](wepocketmodel/) | Tencent WePocketModel 1.0(WePM) 4B를 로컬에 설치하고 생성·임베딩·판단 세 능력을 단계별로 확인하는 테스트 프로젝트 (Python + Windows .bat) | `cd wepocketmodel` → `00_check_env.bat` → `01_install.bat` → … → `07_report.bat` |
