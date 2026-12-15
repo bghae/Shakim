@@ -13,6 +13,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -900,6 +901,169 @@ class CatalogAndPromptTest(unittest.TestCase):
         ordered = studio_app._ordered_groups(cat)
         self.assertEqual([g["key"] for g in ordered], ["subject", "bg", "mygroup"])
         self.assertEqual([g["order"] for g in ordered], [0, 1, 2])
+
+
+# ---------------------------------------------------------------------------
+# 화면(index.html) 기능 — 브라우저가 없으니 마크업·스크립트 구조로 확인합니다.
+#   1) 랜덤 배치  2) 라이트박스 자동 재생  3) t2i / i2i 소문자 배지
+# ---------------------------------------------------------------------------
+HTML_TEXT = (ROOT / "index.html").read_text(encoding="utf-8")
+HTML_SCRIPT = "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", HTML_TEXT, re.S | re.I))
+
+
+def js_function(name):
+    """인라인 스크립트에서 `function 이름(...){ ... }` 본문을 잘라 옵니다(들여쓰기 기준)."""
+    m = re.search(r"function %s\(.*?\n  \}" % re.escape(name), HTML_SCRIPT, re.S)
+    if not m:
+        raise AssertionError("%s 함수를 찾지 못했습니다" % name)
+    return m.group(0)
+
+
+class RandomBatchUiTest(unittest.TestCase):
+    """랜덤 배치: 랜덤 버튼 줄 맨 오른쪽 + 직접 입력 횟수 + 회당 1장 순차 + 진행 표시·중단."""
+
+    @staticmethod
+    def actions_row():
+        start = HTML_TEXT.index('id="btnRandom"')
+        end = HTML_TEXT.index("</div>", HTML_TEXT.index('id="btnRandomBatch"', start))
+        return HTML_TEXT[start:end]
+
+    def test_controls_sit_at_the_right_end_of_the_random_row(self):
+        row = self.actions_row()
+        self.assertIn('class="randbatch"', row)
+        self.assertIn('id="batchCount"', row)
+        self.assertIn('id="btnRandomBatch"', row)
+        # 랜덤·전체 해제·잠금 표기보다 오른쪽
+        self.assertGreater(row.index('class="randbatch"'), row.index('id="btnClear"'))
+        self.assertGreater(row.index('class="randbatch"'), row.index('id="lockNote"'))
+        # 횟수 입력이 버튼 앞(왼쪽)
+        self.assertGreater(row.index('id="btnRandomBatch"'), row.index('id="batchCount"'))
+        # 줄의 오른쪽 끝에 붙는 것은 CSS 몫
+        css = re.search(r"\.randbatch\{[^}]*\}", HTML_TEXT).group(0)
+        self.assertIn("margin-left:auto", css.replace(" ", ""))
+
+    def test_count_is_a_free_input_with_preset_candidates_and_default_5(self):
+        tag = re.search(r'<input[^>]*id="batchCount"[^>]*>', HTML_TEXT).group(0)
+        self.assertIn('list="batchCountList"', tag)     # 후보 목록은 datalist 로
+        self.assertIn('value="5"', tag)                  # 기본 5회
+        self.assertIn('inputmode="numeric"', tag)
+        self.assertIsNone(re.search(r'<select[^>]*id="batchCount"', HTML_TEXT),
+                          "횟수는 select 가 아니라 직접 입력(input + datalist)이어야 합니다")
+        spies = re.search(r'<datalist id="batchCountList">(.*?)</datalist>', HTML_TEXT, re.S).group(1)
+        values = [int(v) for v in re.findall(r'value="(\d+)"', spies)]
+        self.assertEqual(values, [1, 2, 3, 4, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90])
+        self.assertNotIn(100, values, "100은 후보에서 뺐습니다")
+
+    def test_entered_count_is_clamped_to_1_and_99(self):
+        self.assertIn("var BATCH_MAX = 99", HTML_SCRIPT)
+        body = js_function("batchCountValue")
+        self.assertIn('/^[0-9]+$/', body)        # 문자·공백·소수점은 정수가 아님
+        self.assertIn("n = 1", body)            # 빈칸·0·음수는 1로 보정
+        self.assertIn("n > BATCH_MAX", body)    # 상한 초과는 막고
+        self.assertIn("n = BATCH_MAX", body)
+        self.assertIn("회로 맞췄어요", body)     # 안내 문구
+
+    def test_entered_count_drives_progress_total_and_stop(self):
+        start = js_function("startOrStopBatch")
+        self.assertIn("batchCountValue(true)", start)    # 직접 넣은 값을 그대로 씁니다
+        self.assertIn("batch.total = n", start)
+        ui = js_function("updateBatchUi")
+        self.assertIn("' / ' + batch.total", ui)        # n / N 진행 표시
+        self.assertIn("남은 ", ui)
+        self.assertIn("Math.max(batch.total - batch.done, 0)", ui)
+        self.assertIn("'중단'", ui)                      # 진행 중에는 같은 버튼이 중단
+        self.assertIn("batch.cancel = true", start)      # 중단은 횟수와 무관하게 동작
+
+    def test_each_round_reshuffles_then_requests_one_image_sequentially(self):
+        self.assertEqual(HTML_SCRIPT.count("function shuffleRandom("), 1, "랜덤 재선택은 한 곳에만")
+        # 랜덤 버튼도 같은 재선택 함수를 씁니다(복붙 금지)
+        self.assertRegex(HTML_SCRIPT,
+                         r"\$\('#btnRandom'\)\.onclick = function\(\)\{\s*shuffleRandom\(\)")
+        round_fn = js_function("runBatchRound")
+        self.assertLess(round_fn.index("shuffleRandom();"),
+                        round_fn.index("postGenerate(buildGenerateBody(1))"))
+        self.assertIn("buildGenerateBody(1)", round_fn)      # 회당 1장(장수 선택과 무관)
+        # 앞 회차가 끝난 뒤 다음 회차 — 기다린 다음에 예약합니다
+        self.assertLess(round_fn.index("waitForItemDone("),
+                        round_fn.index("setTimeout(runBatchRound"))
+        # 수동 생성과 같은 요청 본문 빌더를 재사용합니다
+        self.assertIn("buildGenerateBody(count)", js_function("onGenerate"))
+
+
+class LightboxAutoplayUiTest(unittest.TestCase):
+    """라이트박스 우측 상단 자동 재생(슬라이드쇼)."""
+
+    def test_controls_sit_in_the_top_right_of_the_lightbox_bar(self):
+        bar = re.search(r'<div class="lb-bar">(.*?)</div>\s*<div class="lb-body"',
+                        HTML_TEXT, re.S).group(1)
+        self.assertIn('class="lb-play"', bar)
+        self.assertIn('id="lbPlay"', bar)
+        self.assertIn('id="lbSpeed"', bar)
+        self.assertGreater(bar.index('class="lb-play"'), bar.index('id="lbTitle"'))
+        self.assertLess(bar.index('class="lb-play"'), bar.index('id="lbClose"'))   # 우측 상단
+        speeds = [int(v) for v in re.findall(
+            r'<option value="(\d+)"', re.search(r'<select id="lbSpeed".*?</select>', bar, re.S).group(0))]
+        self.assertEqual(speeds, [2000, 3000, 5000, 10000])
+        self.assertIn('<option value="3000" selected>', bar)      # 기본 3초
+        self.assertIn('aria-pressed="false"', bar)
+
+    def test_playback_follows_screen_order_and_loops(self):
+        step = js_function("lbPlayStep")
+        self.assertIn("getLightboxNavList()", step)              # 화면 순서(.gno 순) 그대로
+        self.assertIn("% list.length", step)                     # 끝에 닿으면 처음으로
+        self.assertIn("openLightbox(next)", step)
+        self.assertIn("visibilityState !== 'visible'", step)     # 가려진 탭에서는 넘기지 않음
+
+    def test_pause_close_and_manual_move_reset_the_timer(self):
+        self.assertIn("lbPlayOff()", js_function("closeLightbox"))       # 닫으면 정지
+        self.assertIn("lbPlayStop()", js_function("lbPlayToggle"))       # 일시정지
+        self.assertIn("lbPlaySchedule()", js_function("openLightbox"))   # 사진이 바뀌면 간격 새로 시작
+        sched = js_function("lbPlaySchedule")
+        self.assertIn("lbPlayStop()", sched)                             # 이전 타이머를 지우고
+        self.assertIn("clearTimeout(lbPlayTimer)", js_function("lbPlayStop"))
+        self.assertIn("lbGapMs()", sched)                                # 고른 간격으로 다시 겁니다
+        self.assertIn("visibilityState !== 'visible'", sched)            # 탭이 가려지면 타이머를 겁니다 않음
+        self.assertIn("lbPlaySync()", HTML_SCRIPT)                       # visibilitychange 에서 다시 맞춤
+
+
+class ModeBadgeCaseTest(unittest.TestCase):
+    """갤러리 카드 배지와 라이트박스 메타는 소문자 t2i / i2i."""
+
+    def test_badges_are_lowercase(self):
+        self.assertNotIn("'T2I'", HTML_SCRIPT)
+        self.assertNotIn("'I2I'", HTML_SCRIPT)
+        self.assertIn("isI2i ? 'i2i' : 't2i'", HTML_SCRIPT)
+        self.assertIn("(galleryMode(g) === 'i2i' ? 'i2i' : 't2i')", HTML_SCRIPT)
+        css = re.search(r"\.gmode\{[^}]*\}", HTML_TEXT).group(0)
+        self.assertNotIn("text-transform", css)      # CSS 가 대문자로 바꾸지 않습니다
+
+    def test_backend_mode_values_are_untouched(self):
+        # 화면 표기만 바꿨습니다 — 내부 값·API 는 't2i' / 'i2i' 그대로입니다.
+        self.assertIn('function galleryMode(g)', HTML_SCRIPT)
+        for mode in ('t2i', 'i2i'):
+            self.assertIn("return '%s'" % mode, HTML_SCRIPT)
+
+
+class HtmlSanityTest(unittest.TestCase):
+    """인라인 JS 문법(esprima) · id 중복/참조 · 태그 짝."""
+
+    def test_inline_script_parses_with_esprima(self):
+        try:
+            import esprima
+        except ImportError:
+            self.skipTest("esprima 가 없어 문법 검사는 건너뜁니다")
+        for src in re.findall(r"<script\b[^>]*>(.*?)</script>", HTML_TEXT, re.S | re.I):
+            esprima.parseScript(src)        # 문법 오류면 예외
+
+    def test_dom_ids_are_unique_and_referenced(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import check_html
+        finally:
+            sys.path.pop(0)
+        problems, stats = check_html.find_problems(HTML_TEXT)
+        self.assertEqual(problems, [], "\n".join(problems))
+        self.assertGreater(stats["ids"], 100)
 
 
 if __name__ == "__main__":

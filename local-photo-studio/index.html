@@ -92,6 +92,16 @@
   .spacer{ flex:1; }
   .tag-note{ font-family:var(--cond); font-size:11.5px; letter-spacing:.10em;
     text-transform:uppercase; color:var(--muted); }
+  /* 랜덤을 매번 다시 뽑아 1장씩 여러 번 요청하는 묶음 — 랜덤 버튼 줄의 맨 오른쪽. */
+  .randbatch{ display:flex; align-items:center; gap:6px; margin-left:auto; flex-wrap:wrap;
+    justify-content:flex-end; }
+  .randbatch input[list]{ width:6.5ch; min-width:52px; padding:8px 5px; font-size:12.5px; font-weight:600;
+    text-align:center; border-radius:10px; background:var(--paper-2); border:1px solid var(--line); }
+  .randbatch input[list]:disabled{ opacity:.6; }
+  .randbatch .btn{ white-space:nowrap; }
+  .randbatch .btn.stop{ background:var(--block-soft); border-color:var(--block-soft); color:var(--block); }
+  .randbatch .prog{ font-family:var(--cond); font-size:11.5px; letter-spacing:.08em; color:var(--gold);
+    white-space:nowrap; }
 
   /* ── category / chips ── */
   .cat{ padding:13px 0 15px; border-top:1px solid var(--line-soft); }
@@ -259,7 +269,7 @@
   .gframe{ position:relative; aspect-ratio:3/4; background:var(--film); cursor:pointer; }
   .gframe img{ width:100%; height:100%; object-fit:cover; display:block; transition:transform .2s ease; }
   .gframe:hover img{ transform:scale(1.02); }
-  /* 카드 우측 하단: 생성 방식 배지(T2I = 글로 새로 그리기, I2I = 밑그림 변형). 사진을 가리지 않게 작게 둔다. */
+  /* 카드 우측 하단: 생성 방식 배지(t2i = 글로 새로 그리기, i2i = 밑그림 변형). 사진을 가리지 않게 작게 둔다. */
   .gmode{ position:absolute; right:6px; bottom:6px; font-family:var(--cond); font-size:10.5px;
     font-weight:700; letter-spacing:.08em; line-height:1; padding:4px 7px 3px; border-radius:999px;
     background:rgba(0,0,0,.55); color:#F6EFE2; backdrop-filter:blur(4px); pointer-events:none; }
@@ -390,6 +400,22 @@
   .lb-close{ width:34px; height:34px; border-radius:50%; border:1px solid rgba(255,255,255,.2);
     background:rgba(255,255,255,.1); color:#F6EFE2; font-size:18px; cursor:pointer;
     display:flex; align-items:center; justify-content:center; padding:0; line-height:1; }
+  /* 라이트박스 우측 상단: 자동 재생(슬라이드쇼) + 간격 선택 + 현재 순서. */
+  .lb-play{ display:flex; align-items:center; gap:6px; flex:0 0 auto; }
+  .lb-play select{ width:auto; padding:6px 5px; font-size:11.5px; font-weight:600; border-radius:9px;
+    background:rgba(255,255,255,.12); color:#F6EFE2; border:1px solid rgba(255,255,255,.22); }
+  .lb-play select option{ background:var(--paper); color:var(--ink); }
+  .lb-play-btn{ height:34px; padding:0 12px; border-radius:999px; border:1px solid rgba(255,255,255,.24);
+    background:rgba(255,255,255,.12); color:#F6EFE2; font-size:12px; font-weight:600; cursor:pointer;
+    display:flex; align-items:center; gap:5px; white-space:nowrap; }
+  .lb-play-btn.on{ background:var(--gold); border-color:var(--gold); color:var(--on-gold); }
+  .lb-seq{ font-family:var(--cond); font-size:12px; letter-spacing:.08em;
+    color:rgba(255,255,255,.62); white-space:nowrap; }
+  @media (max-width:430px){
+    .lb-play select{ padding:6px 3px; font-size:11px; }
+    .lb-play-btn{ padding:0 9px; font-size:11.5px; }
+    .lb-seq{ font-size:11px; }
+  }
   .lb-body{ flex:1; min-height:0; display:flex; align-items:center; justify-content:center;
     padding:8px 0; overflow:hidden; position:relative; touch-action:none; user-select:none; }
   .lb-body img{ max-width:100%; max-height:100%; object-fit:contain; border-radius:10px;
@@ -464,6 +490,29 @@
             <button class="btn" id="btnClear" type="button">전체 해제</button>
             <span class="spacer"></span>
             <span class="tag-note" id="lockNote">잠금 없음</span>
+            <span class="randbatch" title="랜덤을 다시 뽑아 1장씩 차례로 요청합니다">
+              <span class="prog" id="batchProgress" hidden></span>
+              <span class="tag-note">횟수</span>
+              <input type="text" id="batchCount" list="batchCountList" value="5" inputmode="numeric"
+                     pattern="[0-9]*" autocomplete="off" aria-label="랜덤으로 보낼 횟수(직접 입력 가능)">
+              <datalist id="batchCountList">
+                <option value="1"></option>
+                <option value="2"></option>
+                <option value="3"></option>
+                <option value="4"></option>
+                <option value="5"></option>
+                <option value="10"></option>
+                <option value="20"></option>
+                <option value="30"></option>
+                <option value="40"></option>
+                <option value="50"></option>
+                <option value="60"></option>
+                <option value="70"></option>
+                <option value="80"></option>
+                <option value="90"></option>
+              </datalist>
+              <button class="btn btn-sm" id="btnRandomBatch" type="button">랜덤 요청 보내기</button>
+            </span>
           </div>
           <div id="cats"></div>
         </div>
@@ -764,6 +813,16 @@
 <div class="lightbox" id="lightbox" hidden>
   <div class="lb-bar">
     <div class="lb-title" id="lbTitle">사진 확대</div>
+    <span class="lb-seq" id="lbSeq" hidden></span>
+    <div class="lb-play">
+      <select id="lbSpeed" aria-label="자동 재생 간격">
+        <option value="2000">2초</option>
+        <option value="3000" selected>3초</option>
+        <option value="5000">5초</option>
+        <option value="10000">10초</option>
+      </select>
+      <button class="lb-play-btn" id="lbPlay" type="button" aria-pressed="false" title="순서대로 자동 재생">▶ 자동재생</button>
+    </div>
     <button class="lb-close" id="lbClose" type="button" aria-label="닫기">✕</button>
   </div>
   <div class="lb-body" id="lbBody">
@@ -1719,6 +1778,9 @@
   /* ══════════════ 라이트박스 (확대 보기 & 핀치 줌) ══════════════ */
   var lbActiveItem = null;
   var lbZoom = null;
+  var lbPlaying = false;      // 라이트박스 자동 재생(슬라이드쇼) 중인지
+  var lbPlayTimer = null;     // 다음 사진으로 넘어갈 타이머
+  var LB_GAP_DEFAULT = 3000;  // 자동 재생 기본 간격(ms)
   var rmZoom = null;
 
   function attachZoomGestures(body, img, badge){
@@ -1858,7 +1920,7 @@
   function updateLightboxNav(){
     var prevBtn = $('#lbPrev'), nextBtn = $('#lbNext');
     if (!prevBtn || !nextBtn) return;
-    if (!lbActiveItem){ prevBtn.hidden = true; nextBtn.hidden = true; return; }
+    if (!lbActiveItem){ prevBtn.hidden = true; nextBtn.hidden = true; updateLbSeq(); return; }
     var list = getLightboxNavList();
     var idx = -1;
     for (var i = 0; i < list.length; i++){
@@ -1878,6 +1940,91 @@
       nextBtn.hidden = true;
       nextBtn.onclick = null;
     }
+    updateLbSeq();
+  }
+
+  /* ══════════════ 라이트박스 자동 재생(슬라이드쇼) ══════════════ */
+  /* 갤러리 순서(좌측 하단 번호 .gno 순 = 현재 목록 순서)대로 넘어가고 끝에 닿으면 처음으로 돌아갑니다. */
+  function lbIndexIn(list){
+    for (var i = 0; i < list.length; i++){
+      if (lbActiveItem && list[i].id === lbActiveItem.id) return i;
+    }
+    return -1;
+  }
+
+  function updateLbSeq(){
+    var seq = $('#lbSeq');
+    if (!seq) return;
+    var list = getLightboxNavList();
+    var idx = lbIndexIn(list);
+    if (!lbActiveItem || idx < 0 || list.length < 2){
+      seq.hidden = true; seq.textContent = ''; return;
+    }
+    seq.hidden = false;
+    seq.textContent = (idx + 1) + ' / ' + list.length;
+  }
+
+  function lbGapMs(){
+    var selEl = $('#lbSpeed');
+    var n = parseInt(selEl ? selEl.value : '', 10);
+    return (n && n >= 1000) ? n : LB_GAP_DEFAULT;
+  }
+
+  function lbPlayUi(){
+    var btn = $('#lbPlay');
+    if (!btn) return;
+    btn.classList.toggle('on', lbPlaying);
+    btn.setAttribute('aria-pressed', lbPlaying ? 'true' : 'false');
+    btn.textContent = lbPlaying ? '⏸ 일시정지' : '▶ 자동재생';
+    btn.title = lbPlaying ? '자동 재생을 멈춥니다' : '순서대로 자동 재생';
+  }
+
+  function lbPlayStop(){
+    if (lbPlayTimer){ clearTimeout(lbPlayTimer); lbPlayTimer = null; }
+  }
+
+  // 재생 중일 때만 다음 사진을 예약합니다(간격을 새로 시작 = 수동 이동·간격 변경 시 타이머 리셋).
+  function lbPlaySchedule(){
+    lbPlayStop();
+    if (!lbPlaying) return;
+    if (!$('#lightbox') || $('#lightbox').hidden) return;
+    if (document.visibilityState !== 'visible') return;   // 탭이 가려지면 요청하지 않습니다
+    lbPlayTimer = setTimeout(lbPlayStep, lbGapMs());
+  }
+
+  function lbPlayStep(){
+    lbPlayTimer = null;
+    if (!lbPlaying) return;
+    if (document.visibilityState !== 'visible' || $('#lightbox').hidden) return;
+    var list = getLightboxNavList();
+    if (list.length < 2){ lbPlaySchedule(); return; }
+    var idx = lbIndexIn(list);
+    var next = list[(idx < 0 ? 0 : idx + 1) % list.length];   // 끝에 닿으면 처음으로
+    if (!next || !next.image){ lbPlaySchedule(); return; }
+    openLightbox(next);      // openLightbox 끝에서 다음 타이머를 다시 예약합니다
+  }
+
+  function lbPlayToggle(){
+    if (lbPlaying){ lbPlaying = false; lbPlayStop(); }
+    else {
+      if (!lbActiveItem){ return; }
+      lbPlaying = true;
+      lbPlaySchedule();
+    }
+    lbPlayUi();
+  }
+
+  // 재생 상태를 그대로 둔 채 타이머만 맞춥니다(탭이 다시 보이면 새 간격으로 시작).
+  function lbPlaySync(){
+    if (!lbPlaying){ lbPlayStop(); return; }
+    if ($('#lightbox').hidden || document.visibilityState !== 'visible'){ lbPlayStop(); return; }
+    lbPlaySchedule();
+  }
+
+  function lbPlayOff(){
+    lbPlaying = false;
+    lbPlayStop();
+    lbPlayUi();
   }
 
   function openLightbox(g){
@@ -1914,7 +2061,7 @@
     }
     renderLbPrompt();
     var refLabel = (g.ref && g.ref.label) ? g.ref.label : '참조 없음';
-    $('#lbMeta').textContent = (galleryMode(g) === 'i2i' ? 'I2I' : 'T2I') + ' · '
+    $('#lbMeta').textContent = (galleryMode(g) === 'i2i' ? 'i2i' : 't2i') + ' · '
       + refLabel + ' · ' + fmtDate(g.created_at);
     $('#lbCopy').onclick = function(){
       var txt = (activeTab === 'en' && hasEn) ? (g.english_prompt || '') : (g.prompt || '');
@@ -1957,9 +2104,12 @@
     };
     resetLbZoom(false);
     $('#lightbox').hidden = false;
+    lbPlayUi();
+    lbPlaySchedule();   // 재생 중이면 방금 사진 기준으로 간격을 새로 시작합니다
   }
 
   function closeLightbox(){
+    lbPlayOff();        // 닫으면 자동 재생을 멈춥니다
     $('#lightbox').hidden = true;
     $('#lbImg').src = '';
     lbActiveItem = null;
@@ -2079,10 +2229,10 @@
     var badge = el('span', 'gbadge' + badgeCls, statusLabel(g.status));
     frame.appendChild(badge);
 
-    // 생성 방식 배지: 돋보기 아이콘 대신 T2I / I2I (백엔드 mode, 없으면 제목·메모로 추정)
+    // 생성 방식 배지: 돋보기 아이콘 대신 t2i / i2i (백엔드 mode, 없으면 제목·메모로 추정)
     var isI2i = galleryMode(g) === 'i2i';
-    var modeBadge = el('span', 'gmode' + (isI2i ? ' i2i' : ''), isI2i ? 'I2I' : 'T2I');
-    modeBadge.title = isI2i ? 'I2I — 밑그림을 변형해 만든 사진' : 'T2I — 글로 새로 그린 사진';
+    var modeBadge = el('span', 'gmode' + (isI2i ? ' i2i' : ''), isI2i ? 'i2i' : 't2i');
+    modeBadge.title = isI2i ? 'i2i — 밑그림을 변형해 만든 사진' : 't2i — 글로 새로 그린 사진';
     frame.appendChild(modeBadge);
 
     var fav = el('button', 'fav' + (g.favorite ? ' on' : ''), g.favorite ? '★' : '☆');
@@ -3052,13 +3202,9 @@
   }
 
   /* ══════════════ 생성 요청 ══════════════ */
-  function onGenerate(){
+  /* 스튜디오 수동 생성과 랜덤 배치가 함께 쓰는 요청 본문(번역·프리셋·ReActor는 서버가 처리). */
+  function buildGenerateBody(count){
     var req = currentRequest();
-    var btn = $('#btnGenerateBar');
-    if (btn && btn.disabled) return;
-    var count = Math.round(clampNum(genCfg.count, 1, 8, 1));
-    if (btn){ btn.disabled = true; btn.textContent = '요청 중…'; }
-
     var body = {
       client_id: clientId,
       options: req.options,
@@ -3079,12 +3225,27 @@
     if (genCfg.model === 'flux' && genCfg.distilled !== null && genCfg.distilled !== undefined){
       body.distilled_cfg_scale = genCfg.distilled;
     }
+    return body;
+  }
 
-    fetch('api/generate', {
+  function postGenerate(body){
+    return fetch('api/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     }).then(function(r){ return r.json(); }).then(function(j){
       if (!j || !j.ok || !j.item) throw new Error((j && (j.message || j.error)) || '생성 요청을 받지 못했어요.');
+      return j;
+    });
+  }
+
+  function onGenerate(){
+    var btn = $('#btnGenerateBar');
+    if (btn && btn.disabled) return;
+    if (batch.running){ toast('랜덤 배치가 도는 중이에요. 끝나거나 중단한 뒤에 보내 주세요.'); return; }      // 랜덤 배치가 도는 동안에는 수동 요청을 잠급니다
+    var count = Math.round(clampNum(genCfg.count, 1, 8, 1));
+    if (btn){ btn.disabled = true; btn.textContent = '요청 중…'; }
+
+    postGenerate(buildGenerateBody(count)).then(function(j){
       handleGenerateResponse(j, 'studio');
     }).catch(function(e){
       toast((e && e.message) ? String(e.message).slice(0, 120)
@@ -3092,6 +3253,177 @@
     }).then(function(){
       if (btn){ btn.disabled = false; btn.textContent = generateBtnLabel(); }
     });
+  }
+
+  /* ══════════════ 랜덤 배치 ══════════════ */
+  /* 매 회 랜덤을 다시 뽑고( = 랜덤 버튼과 같은 로직) 그 상태로 1장씩, 앞 회차가 끝난 뒤 다음 회차를 보냅니다. */
+  var BATCH_MAX = 99;           // 직접 입력 상한(100 이상은 99로 보정)
+  var BATCH_DEFAULT = 5;        // 기본 횟수
+  var BATCH_ITEM_TIMEOUT = 900000;   // 회당 대기 상한(첫 모델 로딩까지 고려)
+  var batch = { running:false, cancel:false, total:0, done:0, timer:null };
+
+  /* 직접 입력한 횟수를 1~99 정수로 보정합니다(빈칸·0·음수·문자는 1, 상한 초과는 99 + 안내). */
+  function batchCountValue(warn){
+    var el = $('#batchCount');
+    if (!el) return BATCH_DEFAULT;
+    var raw = String(el.value == null ? '' : el.value).trim();
+    var n = parseInt(raw, 10);
+    var note = '';
+    if (!raw || !/^[0-9]+$/.test(raw) || !(n >= 1)){
+      n = 1;
+      note = '횟수는 1 이상 정수로 넣어 주세요. 1회로 맞췄어요.';
+    } else if (n > BATCH_MAX){
+      n = BATCH_MAX;
+      note = '한 번에 최대 ' + BATCH_MAX + '회까지 보낼 수 있어요. ' + BATCH_MAX + '회로 맞췄어요.';
+    }
+    if (el) el.value = String(n);
+    if (note && warn !== false) toast(note);
+    return n;
+  }
+
+  function updateBatchUi(){
+    var btn = $('#btnRandomBatch'), prog = $('#batchProgress'), ct = $('#batchCount'), rnd = $('#btnRandom');
+    if (btn){
+      btn.textContent = batch.running ? '중단' : '랜덤 요청 보내기';
+      btn.classList.toggle('stop', batch.running);
+      btn.title = batch.running ? '진행 중인 랜덤 배치를 멈춥니다' : '랜덤을 다시 뽑아 1장씩 차례로 요청합니다';
+    }
+    if (ct) ct.disabled = batch.running;
+    if (rnd) rnd.disabled = batch.running;
+    if (!prog) return;
+    prog.hidden = false;
+    if (batch.running){
+      var cur = Math.min(batch.done + 1, batch.total);
+      prog.textContent = cur + ' / ' + batch.total + ' 생성 중 · 남은 ' + Math.max(batch.total - batch.done, 0) + '회';
+    } else if (batch.total){
+      prog.textContent = batch.done + ' / ' + batch.total + (batch.cancel ? ' 중단됨' : ' 완료');
+    } else {
+      prog.hidden = true; prog.textContent = '';
+    }
+  }
+
+  /* 랜덤 재선택: 랜덤 버튼과 랜덤 배치가 같이 쓰는 함수(잠근 카테고리는 그대로 둘다). */
+  function shuffleRandom(){
+    D.groups.forEach(function(g){
+      if (locks[g.key]) return;
+      if (!g.chips.length){ delete sel[g.key]; return; }
+      var prev = (sel[g.key] || [])[0];
+      var idx = Math.floor(Math.random() * g.chips.length);
+      if (g.chips.length > 1 && g.chips[idx].id === prev) idx = (idx + 1) % g.chips.length;
+      sel[g.key] = [g.chips[idx].id];
+    });
+    saveDraft();
+    renderCats();       // renderCats 안에서 프롬프트·바·잠금 표기를 다시 그립니다
+  }
+
+  function startOrStopBatch(){
+    if (batch.running){                 // 진행 중이면 중단
+      batch.cancel = true;
+      updateBatchUi();
+      toast('이번 회차가 끝나는 대로 멈출게요.');
+      return;
+    }
+    var btnGen = $('#btnGenerateBar');
+    if (btnGen && btnGen.disabled){
+      toast('지금 생성 요청이 진행 중이에요. 끝난 뒤에 다시 눌러 주세요.');
+      return;
+    }
+    var n = batchCountValue(true);
+    if (manualText !== null){
+      manualText = null;    // 회차마다 조합이 달라져야 하므로 자동 조합으로 되돌립니다
+      renderPrompt();
+      toast('직접 고친 문장 대신 옵션 조합으로 ' + n + '회 보냅니다.');
+    }
+    batch.running = true; batch.cancel = false; batch.total = n; batch.done = 0;
+    if (batch.timer){ clearTimeout(batch.timer); batch.timer = null; }
+    updateBatchUi();
+    runBatchRound();
+  }
+
+  function runBatchRound(){
+    batch.timer = null;
+    if (!batch.running) return;
+    if (batch.cancel || batch.done >= batch.total){ finishBatch(); return; }
+    shuffleRandom();                 // 매 회 새 랜덤 선택
+    updateBatchUi();
+    postGenerate(buildGenerateBody(1)).then(function(j){     // 회당 1장
+      mergeGalleryItems((j.items && j.items.length) ? j.items : [j.item]);
+      return waitForItemDone(j.item.id);
+    }).then(function(state){
+      if (state === 'timeout'){
+        batch.cancel = true;
+        return finishBatch(batch.done + 1 + '회차가 너무 오래 걸려 랜덤 배치를 멈췄어요.');
+      }
+      if (state === 'canceled'){ return finishBatch(); }
+      batch.done += 1;               // done·error·blocked 는 모두 그 회차가 끝난 것으로 봅니다
+      if (batch.cancel || batch.done >= batch.total){ return finishBatch(); }
+      updateBatchUi();
+      batch.timer = setTimeout(runBatchRound, 400);   // 앞 회차가 끝난 뒤 다음 회차
+    }).catch(function(e){
+      batch.cancel = true;
+      finishBatch('랜덤 배치 ' + (batch.done + 1) + '회차에서 멈췄어요. '
+        + ((e && e.message) ? String(e.message).slice(0, 100) : '서버가 켜져 있는지 확인해 주세요.'));
+    });
+  }
+
+  function finishBatch(message){
+    if (batch.timer){ clearTimeout(batch.timer); batch.timer = null; }
+    var done = batch.done, total = batch.total, stopped = (batch.cancel && done < total);
+    batch.running = false;
+    batch.cancel = stopped;
+    updateBatchUi();
+    toast(message || (stopped
+      ? ('랜덤 배치를 ' + done + ' / ' + total + '에서 멈췄어요.')
+      : ('랜덤 배치 ' + done + '회를 모두 보냈어요. 갤러리에서 확인해 주세요.')));
+  }
+
+  /* 한 회차가 끝날 때까지(완료·실패·차단) 갤러리를 살짝 확인합니다. */
+  function waitForItemDone(gid){
+    var started = Date.now();
+    return new Promise(function(resolve){
+      (function tick(){
+        if (batch.cancel) return resolve('canceled');
+        fetch('api/gallery?limit=20', { cache: 'no-store' })
+          .then(function(r){ return r.json(); })
+          .then(function(j){
+            var items = (j && Array.isArray(j.items)) ? j.items : [];
+            var it = null;
+            for (var i = 0; i < items.length; i++){ if (items[i].id === gid){ it = items[i]; break; } }
+            if (it && (it.status === 'done' || it.status === 'error' || it.status === 'blocked')){
+              mergeGalleryItems([it]);
+              return resolve(it.status);
+            }
+            if (Date.now() - started > BATCH_ITEM_TIMEOUT) return resolve('timeout');
+            setTimeout(tick, 2500);
+          })
+          .catch(function(){
+            if (Date.now() - started > BATCH_ITEM_TIMEOUT) return resolve('timeout');
+            setTimeout(tick, 3000);
+          });
+      })();
+    });
+  }
+
+  /* 갤러리 목록에 새 카드를 합치고(중복 제거) 갤러리 화면일 때만 다시 그립니다. */
+  function mergeGalleryItems(items){
+    if (!items || !items.length) return;
+    var fresh = {}, known = {};
+    items.forEach(function(it){ fresh[it.id] = true; });
+    D.gallery.forEach(function(x){ known[x.id] = true; });
+    var newOnes = items.filter(function(it){ return !known[it.id]; });
+    if (newOnes.length){
+      D.gallery = newOnes.concat(D.gallery);
+      D.galleryTotal = (D.galleryTotal || 0) + newOnes.length;
+    }
+    D.gallery = D.gallery.map(function(x){
+      if (!fresh[x.id]) return x;
+      for (var i = 0; i < items.length; i++){ if (items[i].id === x.id) return items[i]; }
+      return x;
+    });
+    if (tab === 'gallery') renderGallery();
+    var c = $('#gcount');
+    if (c) c.textContent = String(D.galleryTotal || D.gallery.length);
+    syncPoll();      // 갤러리를 보고 있어도 새 카드가 살아 움직이도록
   }
 
   // /api/generate 와 /api/img2img 가 함께 쓰는 응답 처리(카드를 갤러리 맨 위에 붙이고 폴링 시작).
@@ -3349,18 +3681,18 @@
     });
 
     $('#btnRandom').onclick = function(){
-      D.groups.forEach(function(g){
-        if (locks[g.key]) return;
-        if (!g.chips.length){ delete sel[g.key]; return; }
-        var prev = (sel[g.key] || [])[0];
-        var idx = Math.floor(Math.random() * g.chips.length);
-        if (g.chips.length > 1 && g.chips[idx].id === prev) idx = (idx + 1) % g.chips.length;
-        sel[g.key] = [g.chips[idx].id];
-      });
-      saveDraft();
-      renderCats();
+      shuffleRandom();
       toast('랜덤으로 섞었어요. 마음에 드는 건 🔒로 고정해 두세요.');
     };
+
+    $('#btnRandomBatch').onclick = startOrStopBatch;
+    var batchInput = $('#batchCount');
+    if (batchInput){
+      batchInput.onchange = function(){ if (!batch.running) batchCountValue(true); };
+      batchInput.onkeydown = function(e){
+        if (e.key === 'Enter'){ e.preventDefault(); if (!batch.running) startOrStopBatch(); }
+      };
+    }
 
     $('#btnClear').onclick = function(){
       hasClearedAll = true;
@@ -3418,6 +3750,8 @@
     bindI2iInputs();
 
     $('#lbClose').onclick = closeLightbox;
+    $('#lbPlay').onclick = lbPlayToggle;
+    $('#lbSpeed').onchange = function(){ if (lbPlaying) lbPlaySchedule(); };
     $('#rmClose').onclick = closeRefModal;
     $('#refModal').onclick = function(e){ if (e.target === $('#refModal')) closeRefModal(); };
     $('#rmSaveName').onclick = function(){ if (activeRefModal) renameRef(activeRefModal, $('#rmNameInput').value); };
@@ -3454,8 +3788,10 @@
         refreshForgeStatus();
         refreshI2iForgeStatus();
       }
+      lbPlaySync();     // 탭이 가려지면 자동 재생 타이머를 멈추고, 보이면 다시 겁니다
       syncPoll();
     });
+    lbPlayUi();
   }
 
   /* ══════════════ 시작 ══════════════ */
