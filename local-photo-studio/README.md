@@ -243,7 +243,7 @@ journalctl --user -u local-photo-studio -f
 | **Reference** | 참조 이미지 선택. `참조 없음` 이 아니면 ReActor가 얼굴을 얹습니다. `+` 로 내 사진을 올릴 수 있습니다. |
 | **프리셋** | **`현재 조합을 프리셋으로 저장`을 눌러 저장한 것만** 목록에 쌓입니다. 첫 실행에 깔리는 6개는 `예시` 묶음으로 따로 보입니다(지워지지 않음). |
 | **img2img** | 밑그림 이미지를 골라(새로 올리기 / 갤러리의 **img2img로 보내기**) **변형 강도(0.05~0.95)** 만큼 다시 그립니다. 모델·ReActor·엔진 설정·장수(1~8장)는 하단 바까지 스튜디오와 같습니다. ReActor **얼굴 참조**는 사진 썸네일을 눌러 고릅니다. 아래 **4-2** |
-| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 카드 오른쪽 아래 **`t2i` / `i2i`** 배지로 글로 새로 그린 사진인지 밑그림에서 변형한 사진인지 한눈에 구분합니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**, 우측 상단에서 **자동 재생(2·3·5·10초)** 으로 넘겨 볼 수 있습니다(아래 **4-4**). |
+| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 위쪽 상태 필터는 **전체 · ★ 즐겨찾기 · 대기중 · 실패 · 차단** 다섯 가지이고(`대기중` = pending + generating), 칩의 숫자는 화면에 보이는 40장이 아니라 **DB 전체 건수**입니다. `새로고침` 왼쪽의 붉은 **`일괄 삭제`** 는 지금 고른 상태의 항목을 **상태 이름과 건수를 확인한 뒤** 한 번에 지웁니다(아래 **4-5**). 카드 오른쪽 아래 **`t2i` / `i2i`** 배지로 글로 새로 그린 사진인지 밑그림에서 변형한 사진인지 한눈에 구분합니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**, 우측 상단에서 **자동 재생(2·3·5·10초)** 으로 넘겨 볼 수 있습니다(아래 **4-4**). |
 | **하단 바** | 맨 앞의 **1~8장** 선택으로 같은 프롬프트를 여러 장 만들 수 있습니다(번역은 1회만). |
 
 하단의 **생성 요청** 을 누르면 끝입니다. 채팅이 아니라 이 앱이 직접 데스크톱 Forge를 부릅니다.
@@ -375,6 +375,29 @@ python3 tools/random_batch.py 20 --model sdxl --ref portrait
 - **브라우저 탭이 가려지면** 타이머를 멈추고, 다시 보이면 새 간격으로 이어 갑니다.
 - 재생 중에도 제목·메타·다운로드·`img2img로 보내기`·프롬프트 복사는 그대로 동작합니다(사진이 바뀔 때 같은 화면을 다시 그립니다).
 
+### 4-5. 갤러리 상태 필터와 일괄 삭제
+
+갤러리 위쪽 필터는 다섯 가지입니다.
+
+| 칩 | 지우는(`일괄 삭제`) 범위 |
+| --- | --- |
+| `전체` (`all`) | 갤러리의 모든 카드 |
+| `★ 즐겨찾기` (`fav`) | `favorite=1` 인 카드 |
+| `대기중` (`pending`) | `pending` + `generating` — 아직 만들어지지 않은 카드 |
+| `실패` (`error`) | 생성이 실패해 사유가 달린 카드 |
+| `차단` (`blocked`) | 안전 필터에 막힌 카드 |
+
+- 칩 옆 숫자는 화면에 불러온 40장이 아니라 **DB 전체 건수**입니다(`gallery_counts`). 그래서 `더 보기`를
+  누르지 않았어도 `실패 24` 처럼 정확히 보입니다.
+- `새로고침` **바로 왼쪽**의 붉은 **`일괄 삭제`** 는 지금 고른 필터의 항목을 **DB 기준으로 모두** 지웁니다.
+  - 누르면 곧바로 지우지 않고 **`현재 선택된 [실패] 항목 24건을 모두 삭제할까요? 이 작업은 되돌릴 수 없습니다.`**
+    처럼 **상태 이름과 건수**를 보여 주는 확인줄이 열립니다. `전체` 일 때는 갤러리 전체가 사라진다는 경고가 붙습니다.
+  - 확인줄의 **`지우기`** 를 올려야만 `POST /api/gallery/bulk-delete` 가 나가고, 끝나면 목록·건수를 서버 기준으로 다시 맞춥니다.
+  - 그 상태가 **0건이면 버튼이 잠기고**(disabled), 눌러도 요청 없이 `지울 항목이 없어요` 만 안내합니다.
+- 지워지는 파일은 `files/` 의 생성 이미지뿐입니다. `assets/` 의 기본 샘플 사진은 건드리지 않습니다(단건 삭제와 같은 규칙).
+- **대기중을 지우면 워커가 그 카드를 건너뜁니다.** 대기열에 있던 작업이 뒤늦게 시작되어도 삭제된 `gid` 는
+  번역·Forge 호출을 하지 않고 넘어가고, 만드는 사이에 지워진 경우에는 방금 만든 파일도 남기지 않습니다(고아 파일 없음).
+
 ---
 
 ## 5. ReActor — 얼굴이 덜 닮게 나올 때
@@ -399,8 +422,9 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | --- | --- | --- |
 | GET | `/` | 화면(index.html) |
 | GET | `/assets/<name>` | 기본 참조·씨앗 사진 |
-| GET | `/api/load` | 칩 카탈로그·프리셋·갤러리·참조 목록 한 번에 |
-| GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `generating`/`done`/`error`, `mode`: `t2i`(글로 새로 그리기)/`i2i`(밑그림 변형) |
+| GET | `/api/load` | 칩 카탈로그·프리셋·갤러리·참조 목록 한 번에(+ `gallery_counts`) |
+| GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `pending`/`generating`/`done`/`error`/`blocked`, `mode`: `t2i`(글로 새로 그리기)/`i2i`(밑그림 변형). `gallery_counts`(`all`/`fav`/`pending`/`error`/`blocked`) = **DB 전체 건수** |
+| POST | `/api/gallery/bulk-delete` | `{filter: "all"|\"fav\"|\"pending\"|\"error\"|\"blocked\"}` → 그 상태의 줄과 `files/` 생성 이미지를 모두 지우고 `{ok, filter, label, deleted, gallery_total, gallery_counts}`. 모르는 `filter` 는 **400** `{error: "bad_filter"}` |
 | POST | `/api/generate` | `{options, prompt, ref, model_type, translator, restore_face, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings}` |
 | POST | `/api/img2img` | `{prompt, source, ref, model_type, translator, restore_face, size, denoising_strength, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings, source}` |
 | GET | `/api/status` | Forge 연결·ReActor·번역 키 상태, 모델별 기본 생성값 |
@@ -512,6 +536,10 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 - **img2img 밑그림 받기**: 업로드 base64, 갤러리 사진(`assets/` 포함), 참조 이미지 셋 다 되는지(화면은 업로드·갤러리 두 길만 노출)
 - **img2img 여러 장**: 카드가 장수만큼 생기고 번역은 1회, 시드가 장마다 다른지
 - **img2img ReActor on/off**: 21개 args 가 들어가고 `off` 면 `alwayson_scripts` 가 빠지는지
+- **상태 필터 5종·일괄 삭제**: `/api/gallery` 와 `/api/load` 의 `gallery_counts` 가 40장 페이지와 무관한
+  DB 전체 건수인지, `error`/`fav`/`pending`(=`generating` 포함)·`blocked`/`all` 이 그 상태만 지우고 나머지 줄과
+  `files/` 파일을 남기는지, 모르는 `filter` 가 **400** 인지, `assets/` 기본 그림은 지우지 않는지,
+  지운 카드의 워커가 Forge 를 부르지 않고 넘어가며 결과 파일도 고아로 남기지 않는지
 
 화면(`index.html`) 기능은 브라우저 없이 **마크업·인라인 스크립트 구조**로 함께 확인합니다(정적 검증).
 
@@ -532,6 +560,11 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
   닫기·일시정지에 타이머가 멈추고 사진이 바뀔 때(수동 이동 포함) 타이머가 새로 시작되는지, 가려진 탭에서는 넘기지 않는지
 - **소문자 배지**: 스크립트에 `'T2I'`/`'I2I'` 가 남아 있지 않고 `t2i`/`i2i` 로 그리는지, `.gmode` CSS 가
   `text-transform` 으로 다시 대문자로 바꾸지 않는지, 내부 `mode` 값(`t2i`/`i2i`)은 그대로인지
+- **갤러리 필터·일괄 삭제**: 칩이 **전체·★ 즐겨찾기·대기중·실패·차단** 다섯 개(옛 `완료` 칩은 없음)이고
+  `대기중`이 `generating` 도 포함하는지, 칩 숫자가 `D.galleryCounts`(DB 건수)인지, 일괄 삭제 버튼이
+  `새로고침` 바로 왼쪽·붉은 톤(`btn-bulk-danger`)인지, 확인줄이 **상태 이름+건수**와 되돌릴 수 없다는 말을 넣는지,
+  0건이면 버튼이 잠기고 요청이 나가지 않는지, `지우기`를 눌렀을 때만 `api/gallery/bulk-delete` 를 보내고
+  끝나면 `refresh()` 로 목록·건수를 다시 맞추는지
 - 인라인 스크립트 **esprima 문법**, DOM id 중복·참조 누락, 태그 짝
 
 esprima(`pip install esprima`)가 없으면 문법 검사 두 항목은 건너뜁니다.

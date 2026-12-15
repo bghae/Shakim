@@ -1502,6 +1502,373 @@ class ModeBadgeCaseTest(unittest.TestCase):
             self.assertIn("return '%s'" % mode, HTML_SCRIPT)
 
 
+class GalleryBulkDeleteTest(unittest.TestCase):
+    """갤러리 상태 필터 5종 건수(gallery_counts)와 선택된 상태 일괄 삭제(DB 기준).
+
+    Forge 없이 DB 와 API 만으로 확인합니다 — 테스트용 카드와 files/ 파일을 직접 만듭니다.
+    """
+
+    def setUp(self):
+        self.client = studio_app.app.test_client()
+        self._clean()
+        # 예시 사진(g_01~g_05)이 이미 깔려 있게 한 번 불러 두고, 그 상태를 기준선으로 삼습니다.
+        # (다른 테스트도 이 예시 사진을 쓰므로 지우지 않습니다.)
+        self.client.get("/api/load")
+        self.before = self._meta()
+        self.pre_ids = set(self.before)
+
+    def tearDown(self):
+        self._clean()
+        self._reseed()
+
+    # ------------------------------------------------------------------ 도우미
+    MY_PLAN = [("done", 0), ("done", 1), ("pending", 0), ("generating", 0),
+               ("error", 0), ("error", 0), ("error", 1), ("blocked", 0)]
+
+    def _clean(self):
+        """이 테스트가 만든 카드(g_bulk…)와 파일만 지웁니다 — 예시 사진은 그대로 둡니다."""
+        conn = studio_app.db()
+        try:
+            conn.execute("DELETE FROM gallery WHERE id LIKE 'g_bulk%'")
+            conn.commit()
+        finally:
+            conn.close()
+        for name in os.listdir(studio_app.FILES_DIR):
+            if name.startswith("gbulk"):
+                try:
+                    os.remove(os.path.join(studio_app.FILES_DIR, name))
+                except OSError:
+                    pass
+
+    def _reseed(self):
+        """'전체 삭제' 테스트가 지운 예시 사진(g_01~g_05)을 되돌려 둡니다(뒤 테스트가 그것을 씁니다)."""
+        seeded = ("g_01", "g_02", "g_03", "g_04", "g_05")
+        conn = studio_app.db()
+        try:
+            left = conn.execute(
+                "SELECT COUNT(*) c FROM gallery WHERE id IN (?,?,?,?,?)", seeded).fetchone()["c"]
+            if left == len(seeded):
+                return
+            conn.execute("DELETE FROM meta WHERE k='seeded'")
+            conn.commit()
+            studio_app.seed(conn)        # INSERT OR REPLACE 로 예시 5장을 그대로 되돌립니다
+        finally:
+            conn.close()
+
+    def _meta(self):
+        """지금 DB 의 카드별 상태·즐겨찾기(건수를 서버 SQL 과 다른 방식으로 직접 세 보기 위해)."""
+        conn = studio_app.db()
+        try:
+            return {r["id"]: {"status": r["status"], "favorite": bool(r["favorite"])}
+                    for r in conn.execute("SELECT id, status, favorite FROM gallery")}
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _match(meta, key):
+        if key == "all":
+            return True
+        if key == "fav":
+            return meta["favorite"]
+        if key == "pending":
+            return meta["status"] in ("pending", "generating")
+        return meta["status"] == key
+
+    def _counts_of(self, rows, gone=()):
+        """rows(카드별 상태·즐겨찾기)에서 gone 을 뺀 상태별 건수 — 서버 gallery_counts 와 대조용."""
+        out = {"all": 0, "fav": 0, "pending": 0, "error": 0, "blocked": 0}
+        for gid, meta in rows.items():
+            if gid in gone:
+                continue
+            out["all"] += 1
+            if meta["favorite"]:
+                out["fav"] += 1
+            if meta["status"] in ("pending", "generating"):
+                out["pending"] += 1
+            if meta["status"] == "error":
+                out["error"] += 1
+            if meta["status"] == "blocked":
+                out["blocked"] += 1
+        return out
+
+    def _allrows(self, mine):
+        rows = dict(self.before)
+        for gid, row in mine.items():
+            rows[gid] = {"status": row["status"], "favorite": bool(row["favorite"])}
+        return rows
+
+    def _gone(self, rows, key):
+        return {gid for gid, meta in rows.items() if self._match(meta, key)}
+
+    def _row(self, gid, status="done", favorite=0, image=None):
+        now = studio_app.now_iso()
+        conn = studio_app.db()
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO gallery(id,client_id,title,memo,status,favorite,"
+                "image,ref,options,prompt,created_at,updated_at,mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (gid, "", gid, "", status, favorite, image, None, "{}", "", now, now, "t2i"))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _image(self, gid):
+        """files/ 에 진짜 PNG 를 하나 두고 그 카드에 붙일 image 값과 경로를 돌려줍니다."""
+        name = "gbulk%s.png" % gid.replace("_", "")
+        path = os.path.join(studio_app.FILES_DIR, name)
+        with open(path, "wb") as f:
+            f.write(PNG_BYTES)
+        return "api/image/" + name, path
+
+    def _seed(self):
+        """상태·즐겨찾기가 섞인 8장. 모두 files/ 에 파일이 있습니다."""
+        rows = {}
+        for i, (status, fav) in enumerate(self.MY_PLAN):
+            gid = "g_bulk_%02d" % i
+            image, path = self._image(gid)
+            self._row(gid, status=status, favorite=fav, image=image)
+            rows[gid] = {"status": status, "favorite": fav, "path": path}
+        return rows
+
+    def _bulk(self, key, client=None):
+        return (client or self.client).post("/api/gallery/bulk-delete", json={"filter": key})
+
+    def _db_ids(self):
+        conn = studio_app.db()
+        try:
+            return {r["id"] for r in conn.execute("SELECT id FROM gallery").fetchall()}
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ 건수
+    def test_counts_come_from_the_db_not_from_the_page_list(self):
+        mine = self._seed()
+        rows = self._allrows(mine)
+        page = self.client.get("/api/gallery?limit=1").get_json()
+        self.assertEqual(len(page["items"]), 1)                 # 목록은 1건만
+        self.assertEqual(page["gallery_counts"], self._counts_of(rows))   # 건수는 DB 전체 기준
+        self.assertEqual(page["gallery_counts"]["pending"],
+                         len(self._gone(rows, "pending")))       # pending + generating 함께
+
+    def test_bootstrap_response_carries_the_counts_too(self):
+        mine = self._seed()
+        data = self.client.get("/api/load").get_json()
+        self.assertEqual(data["gallery_counts"], self._counts_of(self._allrows(mine)))
+
+    # ------------------------------------------------------------------ 상태별 삭제
+    def _check_filter(self, key):
+        """필터 하나로 일괄 삭제 — 지워진 건수·남은 줄·건수·파일을 한 번에 확인합니다."""
+        mine = self._seed()
+        rows = self._allrows(mine)
+        gone = self._gone(rows, key)
+        response = self._bulk(key)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        data = response.get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["deleted"], len(gone))
+        self.assertEqual(self._db_ids(), set(rows) - gone)          # 그 상태만 지워짐
+        self.assertEqual(data["gallery_counts"], self._counts_of(rows, gone))
+        self.assertEqual(data["gallery_total"], len(rows) - len(gone))
+        for gid, row in mine.items():
+            self.assertEqual(os.path.exists(row["path"]), gid not in gone, gid)   # 파일도 함께
+        return data, rows, gone
+
+    def test_error_filter_deletes_only_errors_and_keeps_other_files(self):
+        data, rows, gone = self._check_filter("error")
+        self.assertTrue(all(rows[gid]["status"] == "error" for gid in gone))
+        self.assertEqual(data["gallery_counts"]["error"], 0)
+        self.assertGreater(data["gallery_counts"]["fav"], 0)       # 즐겨찾기(완료)는 살아 있음
+
+    def test_favorite_filter_deletes_only_favorites(self):
+        data, rows, gone = self._check_filter("fav")
+        self.assertTrue(all(rows[gid]["favorite"] for gid in gone))
+        self.assertEqual(data["gallery_counts"]["fav"], 0)
+
+    def test_pending_filter_includes_generating(self):
+        data, rows, gone = self._check_filter("pending")
+        self.assertEqual({rows[gid]["status"] for gid in gone}, {"pending", "generating"})
+        self.assertEqual(data["gallery_counts"]["pending"], 0)
+
+    def test_blocked_filter_deletes_only_blocked(self):
+        data, rows, gone = self._check_filter("blocked")
+        self.assertEqual({rows[gid]["status"] for gid in gone}, {"blocked"})
+        self.assertEqual(data["gallery_counts"]["blocked"], 0)
+
+    def test_all_filter_empties_the_gallery_and_files(self):
+        data, rows, gone = self._check_filter("all")
+        self.assertEqual(gone, set(rows))
+        self.assertEqual(data["deleted"], len(rows))
+        self.assertEqual(data["gallery_total"], 0)
+        self.assertEqual(data["gallery_counts"],
+                         {"all": 0, "fav": 0, "pending": 0, "error": 0, "blocked": 0})
+        self.assertEqual(self._db_ids(), set())
+
+    def test_an_empty_filter_deletes_nothing_and_stays_200(self):
+        self._seed()
+        again = self._bulk("blocked").get_json()          # 마지막에 걷은 뒤 → 0건
+        third = self._bulk("blocked").get_json()
+        self.assertTrue(again["ok"])
+        self.assertEqual(third["deleted"], 0)
+
+    def test_unknown_filter_is_rejected_with_400(self):
+        rows = self._seed()
+        for bad in ("done", "nope", "", None, 3):
+            response = self._bulk(bad)
+            self.assertEqual(response.status_code, 400, bad)
+            self.assertEqual(response.get_json()["error"], "bad_filter")
+        self.assertEqual(self._db_ids(), self.pre_ids | set(rows.keys()))   # 아무 것도 지우지 않음
+        for row in rows.values():
+            self.assertTrue(os.path.exists(row["path"]))
+
+    def test_assets_sample_images_are_never_deleted(self):
+        """단건 삭제와 같은 안전 규칙 — assets/ 기본 그림은 일괄 삭제로도 건드리지 않습니다."""
+        portrait = ROOT / "assets" / "ref-portrait.jpg"
+        self.assertTrue(portrait.exists())
+        self._row("g_bulk_asset", status="error", image="assets/ref-portrait.jpg")
+        rows = self._allrows({"g_bulk_asset": {"status": "error", "favorite": 0}})
+        data = self._bulk("error").get_json()
+        self.assertEqual(data["deleted"], len(self._gone(rows, "error")))
+        self.assertTrue(portrait.exists())                        # 기본 그림은 그대로
+
+    # ------------------------------------------------------------------ 워커 방어
+    def _job(self, gid):
+        return {"gid": gid, "gids": [gid], "prompt": "테스트", "options": {},
+                "ref": None, "model_type": "sdxl", "translator": "none",
+                "restore_face": "off", "seed": -1, "width": 512, "height": 512,
+                "steps": 1, "cfg_scale": 1.0, "distilled_cfg_scale": None, "negative": ""}
+
+    def test_worker_skips_a_card_deleted_before_it_starts(self):
+        """대기중이던 카드를 일괄 삭제하면, 뒤늦게 도는 워커는 Forge 도 번역도 부르지 않고 넘어갑니다."""
+        gid = "g_bulk_gone"
+        calls = []
+
+        def boom(*args, **kwargs):
+            calls.append(args)
+            raise AssertionError("지워진 카드로 Forge 를 부르면 안 됩니다")
+
+        before = set(os.listdir(studio_app.FILES_DIR))
+        for keep in ("ensure_forge_ready", "resolve_checkpoint"):
+            old = getattr(forge_client, keep)
+            setattr(forge_client, keep, boom)
+            try:
+                studio_app._generation_job(self._job(gid))          # 예외 없이 그냥 끝나야 합니다
+                studio_app._img2img_job(dict(self._job(gid), init_b64="", denoising_strength=0.5))
+            finally:
+                setattr(forge_client, keep, old)
+        self.assertEqual(calls, [])
+        self.assertEqual(set(os.listdir(studio_app.FILES_DIR)), before)
+
+    def test_queued_job_for_a_deleted_card_does_not_call_forge(self):
+        """대기열에 들어간 뒤 지워진 경우도 실제 워커 경로에서 그냥 넘어갑니다."""
+        calls = []
+
+        def boom(*args, **kwargs):
+            calls.append(args)
+            raise AssertionError("지워진 카드로 Forge 를 부르면 안 됩니다")
+
+        old = forge_client.ensure_forge_ready
+        forge_client.ensure_forge_ready = boom
+        try:
+            studio_app.enqueue_job("t2i", self._job("g_bulk_gone_in_queue"))
+            deadline = time.time() + 5
+            while time.time() < deadline and studio_app.queue_waiting():
+                time.sleep(0.05)
+            time.sleep(0.3)
+        finally:
+            forge_client.ensure_forge_ready = old
+        self.assertEqual(calls, [])
+
+    def test_result_for_a_deleted_card_leaves_no_orphan_file(self):
+        """만드는 사이 카드가 지워졌으면, 방금 만든 이미지를 files/ 에 남기지 않습니다."""
+        image, path = self._image("g_bulk_orphan")
+        self.assertTrue(os.path.exists(path))
+        self.assertFalse(studio_app._finish_gallery("g_bulk_deleted", status="done", image=image))
+        self.assertFalse(os.path.exists(path))                     # 고아 파일 정리
+        self.assertEqual(studio_app._set_gallery("g_bulk_deleted", status="error", memo="x"), 0)
+
+        self._row("g_bulk_ok")
+        image2, path2 = self._image("g_bulk_alive")
+        self.assertTrue(studio_app._finish_gallery("g_bulk_ok", status="done", image=image2))
+        self.assertTrue(os.path.exists(path2))                     # 살아 있는 카드는 그대로
+
+
+class GalleryFilterBulkUiTest(unittest.TestCase):
+    """갤러리 화면 — 5개 상태 필터와 일괄 삭제 버튼·확인창(브라우저 없이 구조로 확인)."""
+
+    @staticmethod
+    def filter_block():
+        return re.search(r"var GALLERY_FILTERS = \[.*?\];", HTML_SCRIPT, re.S).group(0)
+
+    @staticmethod
+    def gallery_actions():
+        start = HTML_TEXT.index('id="view-gallery"')
+        return HTML_TEXT[start:HTML_TEXT.index('id="galleryFilters"', start)]
+
+    def test_five_filters_replace_the_old_done_one(self):
+        block = self.filter_block()
+        keys = re.findall(r"\['([a-z]+)'", block)
+        self.assertEqual(keys, ["all", "fav", "pending", "error", "blocked"])
+        for label in ("'전체'", "'★ 즐겨찾기'", "'대기중'", "'실패'", "'차단'"):
+            self.assertIn(label, block)
+        self.assertNotIn("['done'", block)                 # '완료' 필터는 뺐습니다
+        self.assertNotIn("대기·생성 중", HTML_SCRIPT)
+        self.assertNotIn("'필터 차단')", HTML_SCRIPT)
+
+    def test_pending_filter_matches_pending_and_generating(self):
+        body = js_function("galleryMatch")
+        self.assertIn("'pending'", body)
+        self.assertIn("g.status === 'generating'", body)
+        self.assertIn("'fav'", body)
+        self.assertIn("g.favorite", body)
+
+    def test_chips_show_the_db_count_behind_each_filter(self):
+        body = js_function("renderGalleryFilters")
+        self.assertIn("galleryFilterCount(f[0])", body)      # 페이지 목록이 아니라 DB 건수
+        count = js_function("galleryFilterCount")
+        self.assertIn("D.galleryCounts", count)
+        self.assertIn("typeof counts[key] === 'number'", count)
+        self.assertIn("d.gallery_counts", js_function("applyData"))
+
+    def test_bulk_button_sits_just_left_of_refresh_with_a_danger_tone(self):
+        actions = self.gallery_actions()
+        bulk = actions.index('id="btnGalleryBulkDelete"')
+        refresh = actions.index('id="btnGalleryRefresh"')
+        self.assertLess(bulk, refresh)                        # 새로고침 바로 왼쪽
+        self.assertEqual(actions.count('id="btnGalleryBulkDelete"'), 1)
+        self.assertIn("btn-bulk-danger", actions)
+        self.assertIn("일괄 삭제", actions)
+        css = re.search(r"\.btn-bulk-danger\{[^}]*\}", HTML_TEXT).group(0)
+        self.assertIn("background:var(--block)", css.replace(" ", ""))   # 붉은 톤
+
+    def test_confirm_names_the_filter_and_the_db_count_before_deleting(self):
+        msg = js_function("bulkDeleteMessage")
+        self.assertIn("galleryFilterCount(galleryFilter)", msg)
+        self.assertIn("galleryFilterName(galleryFilter)", msg)
+        self.assertIn("'현재 선택된 ['", msg)
+        self.assertIn("되돌릴 수 없습니다", msg)
+        self.assertIn("갤러리 사진과 기록이 모두 사라지며", msg)        # 전체 삭제 경고
+        arm = js_function("armBulkDelete")
+        self.assertIn("bulkDeleteMessage()", arm)
+        self.assertIn("runBulkDelete()", arm)                 # 확인을 눌러야 실행
+        self.assertNotIn("fetch(", arm)                      # 확인 전에는 요청 없음
+
+    def test_button_is_disabled_and_quiet_when_the_filter_is_empty(self):
+        sync = js_function("syncBulkDeleteButton")
+        self.assertIn("btn.disabled = n <= 0", sync)
+        arm = js_function("armBulkDelete")
+        self.assertIn("n <= 0", arm)
+        self.assertIn("지울 항목이 없어요", arm)
+
+    def test_delete_request_goes_after_the_confirm_and_refreshes_the_gallery(self):
+        run = js_function("runBulkDelete")
+        self.assertIn("fetch('api/gallery/bulk-delete'", run)
+        self.assertIn("JSON.stringify({ filter: filter })", run)
+        self.assertIn("refresh();", run)                     # 끝나면 목록·건수 최신화
+        self.assertIn("j.gallery_counts", run)
+        self.assertIn("$('#btnGalleryBulkDelete').onclick = armBulkDelete;", HTML_SCRIPT)
+        self.assertEqual(HTML_SCRIPT.count("fetch('api/gallery/bulk-delete'"), 1)
+
+
 class HtmlSanityTest(unittest.TestCase):
     """인라인 JS 문법(esprima) · id 중복/참조 · 태그 짝."""
 

@@ -40,6 +40,17 @@ MAX_UPLOAD_BYTES = 25_000_000      # 입력 원본 상한(그 이상은 받지 �
 IMG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\.(jpg|jpeg|png|webp)$")
 GALLERY_PAGE = 40
 
+# 갤러리 상단 상태 필터 5종. 이름과 DB 조건을 **한 곳**에 두어 화면(칩)·확인창·일괄 삭제가
+# 같은 기준을 쓰게 합니다. '대기중'은 아직 워커가 시작하지 않은 pending 과 만드는 중인 generating 을 함께 봅니다.
+GALLERY_FILTERS = {
+    "all": {"label": "전체", "where": "", "params": ()},
+    "fav": {"label": "즐겨찾기", "where": "favorite=1", "params": ()},
+    "pending": {"label": "대기중", "where": "status IN ('pending','generating')", "params": ()},
+    "error": {"label": "실패", "where": "status='error'", "params": ()},
+    "blocked": {"label": "차단", "where": "status='blocked'", "params": ()},
+}
+GALLERY_FILTER_ORDER = ("all", "fav", "pending", "error", "blocked")
+
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024     # 25MB 원본의 base64 여유
 
@@ -562,6 +573,31 @@ def gallery_json(row):
     }
 
 
+def gallery_filter_sql(key):
+    """필터 이름 → (WHERE 절, 값 목록). 모르는 이름이면 None(부르는 쪽이 400 으로 거절)."""
+    spec = GALLERY_FILTERS.get((key or "").strip().lower())
+    if not spec:
+        return None
+    return spec["where"], spec["params"]
+
+
+def gallery_counts(conn):
+    """DB 기준 상태별 건수 — 갤러리는 40개씩 페이지로 보여 주므로 화면 목록만 세면 틀립니다.
+
+    돌려주는 모양: {"all": 120, "fav": 3, "pending": 2, "error": 24, "blocked": 0}
+    """
+    out = {}
+    for key in GALLERY_FILTER_ORDER:
+        where, params = GALLERY_FILTERS[key]["where"], GALLERY_FILTERS[key]["params"]
+        sql = "SELECT COUNT(*) c FROM gallery" + ((" WHERE " + where) if where else "")
+        out[key] = conn.execute(sql, params).fetchone()["c"]
+    return out
+
+
+def gallery_total(conn):
+    return conn.execute("SELECT COUNT(*) c FROM gallery").fetchone()["c"]
+
+
 def preset_json(row):
     keys = row.keys()
     return {
@@ -763,6 +799,7 @@ def api_load():
             presets=[preset_json(r) for r in presets],
             gallery=[gallery_json(r) for r in rows],
             gallery_total=total,
+            gallery_counts=gallery_counts(conn),
             gallery_page=GALLERY_PAGE,
             preset_categories=PRESET_CATEGORIES,
             refs=refs_list(conn),
@@ -788,7 +825,9 @@ def api_gallery():
             rows = conn.execute(
                 "SELECT * FROM gallery ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
         total = conn.execute("SELECT COUNT(*) c FROM gallery").fetchone()["c"]
-        return jsonify(items=[gallery_json(r) for r in rows], total=total)
+        # gallery_counts — 3초 폴링으로도 필터 칩 숫자가 DB 기준으로 맞도록 함께 내려 줍니다.
+        return jsonify(items=[gallery_json(r) for r in rows], total=total,
+                       gallery_counts=gallery_counts(conn))
     finally:
         conn.close()
 
@@ -917,6 +956,40 @@ def api_gallery_delete(gid):
         conn.execute("DELETE FROM gallery WHERE id=?", (gid,))
         conn.commit()
         return jsonify(ok=True, deleted=gid)
+    finally:
+        conn.close()
+
+
+@app.post("/api/gallery/bulk-delete")
+def api_gallery_bulk_delete():
+    """선택된 상태 필터의 갤러리 줄을 **DB 기준으로** 모두 지우고, 그 줄들의 생성 이미지 파일도 정리합니다.
+
+    JSON: {"filter": "all" | "fav" | "pending" | "error" | "blocked"}
+    화면은 확인창에서 '현재 선택된 [실패] 24건'처럼 보여 주고 사용자가 확인한 뒤에만 이 API 를 부릅니다.
+    지운 건수(deleted)와 지운 뒤의 상태별 건수(gallery_counts)를 돌려줍니다.
+    """
+    body = request.get_json(silent=True) or {}
+    key = (body.get("filter") or "").strip().lower() if isinstance(body.get("filter"), str) else ""
+    condition = gallery_filter_sql(key)
+    if condition is None:
+        return jsonify(ok=False, error="bad_filter",
+                       message="filter 는 %s 중 하나여야 합니다." % ", ".join(GALLERY_FILTER_ORDER)), 400
+    where, params = condition
+    sql = "SELECT id, image FROM gallery" + ((" WHERE " + where) if where else "")
+    conn = db()
+    try:
+        rows = conn.execute(sql, params).fetchall()
+        gids = [r["id"] for r in rows]
+        images = [r["image"] for r in rows]
+        # 줄을 먼저 지우고 파일을 나중에 지웁니다. 반대 순서면 DB 오류 때 사진 없는 카드가 남습니다.
+        if gids:
+            conn.executemany("DELETE FROM gallery WHERE id=?", [(g,) for g in gids])
+            conn.commit()
+        for image in images:
+            # delete_image_file 은 files/ 안의 생성 이미지만 지웁니다(assets/ 기본 그림은 그대로).
+            delete_image_file(image)
+        return jsonify(ok=True, filter=key, label=GALLERY_FILTERS[key]["label"], deleted=len(gids),
+                       gallery_total=gallery_total(conn), gallery_counts=gallery_counts(conn))
     finally:
         conn.close()
 
@@ -1488,8 +1561,9 @@ def _generation_settings(body):
 
 
 def _set_gallery(gid, **fields):
+    """갤러리 카드의 칼럼을 고칩니다. **고친 줄 수**를 돌려줍니다(0 = 그 사이 지워진 카드)."""
     if not fields:
-        return
+        return 0
     sets = ["%s=?" % key for key in fields]
     vals = list(fields.values())
     sets.append("updated_at=?")
@@ -1497,10 +1571,44 @@ def _set_gallery(gid, **fields):
     vals.append(gid)
     conn = db()
     try:
-        conn.execute("UPDATE gallery SET %s WHERE id=?" % ", ".join(sets), vals)
+        cur = conn.execute("UPDATE gallery SET %s WHERE id=?" % ", ".join(sets), vals)
         conn.commit()
+        return max(cur.rowcount or 0, 0)
     finally:
         conn.close()
+
+
+def _gallery_exists(gid):
+    """그 갤러리 카드가 아직 DB 에 있는지. 일괄 삭제로 지운 카드는 만들지 않습니다."""
+    conn = db()
+    try:
+        return conn.execute("SELECT 1 FROM gallery WHERE id=?", (gid,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def _live_gids(gids):
+    """작업 목록에서 아직 DB 에 남아 있는 카드만 골라 돌려줍니다(모두 지웠으면 빈 목록 = 할 일 없음)."""
+    keep = []
+    conn = db()
+    try:
+        for gid in gids:
+            if conn.execute("SELECT 1 FROM gallery WHERE id=?", (gid,)).fetchone() is not None:
+                keep.append(gid)
+    finally:
+        conn.close()
+    return keep
+
+
+def _finish_gallery(gid, **fields):
+    """결과를 카드에 적고, 카드가 그 사이 지워졌으면 방금 저장한 결과 이미지 파일을 지웁니다.
+
+    그러지 않으면 files/ 에 아무 카드도 가리키지 않는 고아 파일이 쌓입니다.
+    """
+    if _set_gallery(gid, **fields):
+        return True
+    delete_image_file(fields.get("image"))
+    return False
 
 
 def _prepare_job(job):
@@ -1593,6 +1701,10 @@ def _generation_job(job):
     gids 가 여러 개면 한 장씩 순서대로 만들고, 한 장이 실패해도 나머지는 계속 진행합니다.
     """
     gids = job.get("gids") or [job["gid"]]
+    # 일괄 삭제로 이미 지워진 카드는 번역·Forge 호출(크레딧·GPU 시간)을 쓰지 않고 건너뜁니다.
+    gids = _live_gids(gids)
+    if not gids:
+        return
     try:
         prep = _prepare_job(job)
     except (ForgeError, TranslateError) as exc:
@@ -1606,6 +1718,8 @@ def _generation_job(job):
 
     total = len(gids)
     for i, gid in enumerate(gids):
+        if not _gallery_exists(gid):      # 앞 장을 만드는 사이 지워졌으면 건너뜁니다
+            continue
         try:
             english, memo, image = _run_one(job, prep, i, total)
         except (ForgeError, TranslateError) as exc:
@@ -1614,7 +1728,7 @@ def _generation_job(job):
         except Exception as exc:      # noqa: BLE001
             _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
             continue
-        _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
+        _finish_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
 
 
 def _run_one_img2img(job, prep, index, total):
@@ -1662,6 +1776,9 @@ def _run_one_img2img(job, prep, index, total):
 def _img2img_job(job):
     """img2img 백그라운드 스레드 본체. 번역·Forge 확인은 한 번만, 장수만큼 순서대로 만듭니다."""
     gids = job.get("gids") or [job["gid"]]
+    gids = _live_gids(gids)           # 일괄 삭제로 지워진 카드는 건너뜁니다
+    if not gids:
+        return
     try:
         prep = _prepare_job(job)
     except (ForgeError, TranslateError) as exc:
@@ -1675,6 +1792,8 @@ def _img2img_job(job):
 
     total = len(gids)
     for i, gid in enumerate(gids):
+        if not _gallery_exists(gid):      # 앞 장을 만드는 사이 지워졌으면 건너뜁니다
+            continue
         try:
             english, memo, image = _run_one_img2img(job, prep, i, total)
         except (ForgeError, TranslateError) as exc:
@@ -1683,7 +1802,7 @@ def _img2img_job(job):
         except Exception as exc:      # noqa: BLE001
             _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
             continue
-        _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
+        _finish_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
 
 
 # ---------------------------------------------------------------- 생성 대기열(기본 단일 워커)
