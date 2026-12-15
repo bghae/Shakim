@@ -190,7 +190,7 @@ flowchart TB
 
 | 위치 | 내용 | 근거 |
 | --- | --- | --- |
-| 좌상단 | 완료 카드: **모델 배지 `F`(Flux.1 초록/파랑 톤) 또는 `S`(SDXL)** — `memo`에서 읽음. 그 외 상태: `생성 대기`·`생성 중`·`필터 차단`·`생성 실패` | `galleryModelBadge` `index.html:2157-2165`, `statusLabel` `index.html:2145` |
+| 좌상단 | 완료 카드: **모델 배지 `F`(Flux.1, 남보라 계열) 또는 `S`(SDXL, 틸 계열)** — `memo`에서 읽음. 그 외 상태: `생성 대기`·`생성 중`·`필터 차단`·`생성 실패` | `galleryModelBadge` `index.html:2157-2165`, `statusLabel` `index.html:2145`, 색 `index.html:296-297` |
 | 우하단 | `t2i` / `i2i` 배지 | `mode` 값(없으면 제목·메모로 추정), `galleryMode` `index.html:2130` |
 | 우상단 | ☆/★ 즐겨찾기 | `POST /api/gallery/<gid>` `{favorite}` |
 | 본문 | 제목(`img2img · ` 접두어는 표시에서 제거), 한글 프롬프트, `실제 영어 프롬프트` 접이식, 옵션 태그 3개, 참조 이름·날짜 | `galleryCard` `index.html:2235` |
