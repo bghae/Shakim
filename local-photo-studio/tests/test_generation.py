@@ -260,6 +260,23 @@ class GenerationTest(unittest.TestCase):
         system = self.server.nim_calls[-1]["messages"][0]["content"]
         self.assertIn("FLUX.1", system)
 
+    def test_external_default_request_uses_flux_without_reactor(self):
+        # 밖에서 부를 때의 기본값: 플럭스 NF4 + 참조 없음 + restore_face='off' → ReActor 가 붙지 않는다.
+        gid = self._generate(model_type="flux", ref={"id": "none", "label": "참조 없음"},
+                             restore_face="off")
+        item = self._wait(gid)
+        self.assertEqual(item["status"], "done", item.get("memo"))
+        self.assertIn("Flux.1", item["memo"])
+        self.assertIn("ReActor 없음(적용 안 함)", item["memo"])
+
+        payload = self.server.payloads[-1]
+        self.assertNotIn("alwayson_scripts", payload)      # 참조가 없고 off 라 ReActor 미적용
+        self.assertEqual(payload["override_settings"]["sd_model_checkpoint"],
+                         "flux/flux1-dev-bnb-nf4-v2.safetensors [fef37763b8]")
+        self.assertEqual(payload["steps"], 20)
+        self.assertEqual(payload["cfg_scale"], 1.0)
+        self.assertEqual(payload["distilled_cfg_scale"], 3.5)
+
     def test_translator_none_uses_prompt_as_is(self):
         gid = self._generate(translator="none", prompt="a woman in a white shirt, morning light")
         item = self._wait(gid)
@@ -1081,10 +1098,10 @@ class StudioGlobalApiTest(unittest.TestCase):
         api = js_function("studioRandomBatch")
         self.assertIn("window.studio = {", HTML_SCRIPT)
         self.assertIn("ready: false", HTML_SCRIPT)
-        self.assertIn("randomBatch: function(n){ return studioRandomBatch(n); }", HTML_SCRIPT)
+        self.assertIn("randomBatch: function(n, opts){ return studioRandomBatch(n, opts); }", HTML_SCRIPT)
         self.assertIn("stop: function(){", HTML_SCRIPT)
         self.assertIn("status: function(){", HTML_SCRIPT)
-        self.assertIn("function studioRandomBatch(n)", api)
+        self.assertIn("function studioRandomBatch(n, opts)", api)
 
     def test_ready_flips_only_after_the_chip_list_is_loaded(self):
         boot = js_function("boot")
@@ -1098,7 +1115,7 @@ class StudioGlobalApiTest(unittest.TestCase):
     def test_random_batch_reuses_the_button_path_and_never_clicks(self):
         api = js_function("studioRandomBatch")
         self.assertNotIn(".click(", api)                 # 클릭 흉내 금지
-        self.assertIn("beginBatch(total, resolve)", api) # 버튼과 같은 시작 함수
+        self.assertIn("beginBatch(total, resolve, ov)", api) # 버튼과 같은 시작 함수
         self.assertIn("batch.running", api)              # 이미 돌고 있으면 거절
         self.assertNotIn("$('#batchCount')", api)        # 화면 횟수 칸은 건드리지 않습니다
         begin = js_function("beginBatch")
@@ -1131,10 +1148,96 @@ class StudioGlobalApiTest(unittest.TestCase):
         self.assertIn("127.0.0.1:5000", guide)
         self.assertIn("launch_persistent_context", script)     # 저장된 설정(프로필)을 그대로
         self.assertIn("--profile", script)
-        self.assertIn('CALL_JS = "n => window.studio.randomBatch(n)"', script)
-        self.assertIn("page.evaluate(CALL_JS, count)", script)  # 값은 인자로만(코드 문자열 조립 없음)
+        self.assertIn('CALL_JS = "args => window.studio.randomBatch(args.count, args.opts)"', script)
+        self.assertIn("page.evaluate(CALL_JS, payload)", script)  # 값은 인자로만(코드 문자열 조립 없음)
         self.assertNotIn("randomBatch(%d)", script)
         self.assertIn("context.close()", script)               # 예외가 나도 정상 종료
+
+
+class ExternalCallDefaultsTest(unittest.TestCase):
+    """밖에서 부르는 경로(헤리)의 기본값: 플럭스(NF4) + 참조 이미지 없음 + ReActor 미적용.
+
+    화면(UI)의 모델·참조 선택과 버튼 동작은 그대로여야 합니다.
+    """
+
+    def test_defaults_are_flux_and_no_reference(self):
+        self.assertIn("var EXT_DEFAULTS = { model_type:'flux', ref:'none', restore_face:'off' };",
+                      HTML_SCRIPT)
+        opts = js_function("studioBatchOptions")
+        self.assertIn("opts.model_type || opts.model || EXT_DEFAULTS.model_type", opts)   # 지정 없으면 플럭스
+        self.assertIn("model !== 'flux' && model !== 'sdxl'", opts)                       # 오타는 거절
+        self.assertIn("studioRefOption(opts.ref)", opts)
+        self.assertIn("(ref.id === 'none') ? 'off' : 'None'", opts)  # 참조 없으면 ReActor 미적용
+        self.assertIn("[object Array]", opts)                        # 배열은 조건(opts)이 아님
+        # 화면 설정·화면 입력칸을 읽지 않습니다(UI 는 그대로).
+        self.assertNotIn("genCfg", opts)
+        self.assertNotIn("$('#", opts)
+        self.assertNotIn("el.value", opts)
+
+    def test_reference_is_none_unless_the_caller_names_one(self):
+        ref = js_function("studioRefOption")
+        self.assertIn("{ id:'none', label:'참조 없음' }", ref)
+        self.assertIn("D.refs.filter", ref)          # id 는 실제 참조 목록에서 찾습니다
+        self.assertIn("'참조 없음'", ref)
+        self.assertIn("참조 '", ref)                 # 없는 id 는 시작 전에 거절
+
+    def test_defaults_are_visible_and_the_promise_reports_them(self):
+        self.assertIn("defaults: { model_type: EXT_DEFAULTS.model_type, ref: EXT_DEFAULTS.ref,",
+                      HTML_SCRIPT)
+        done = js_function("finishBatch")
+        self.assertIn("out.model_type = ov.model_type", done)
+        self.assertIn("out.ref = (ov.ref && ov.ref.id) || 'none'", done)
+        self.assertIn("out.restore_face = ov.restore_face", done)
+        self.assertIn("batch.overrides = null", done)     # 다음 수동 생성이 물려받지 않도록
+
+    def test_ui_path_keeps_its_own_model_and_reference(self):
+        self.assertIn("var genCfg = { model:'sdxl'", HTML_SCRIPT)          # 화면 기본값 그대로
+        self.assertIn("beginBatch(n, null)", js_function("startOrStopBatch"))   # 버튼은 조건 없음
+        self.assertIn("buildGenerateBody(count)", js_function("onGenerate"))    # 수동 생성 그대로
+        body = js_function("buildGenerateBody")
+        self.assertIn("var ext = batch.overrides || null", body)
+        self.assertIn("ext ? ext.model_type : genCfg.model", body)
+        self.assertIn("ref: ext ? ext.ref : req.ref", body)
+        self.assertIn("restore_face: ext ? ext.restore_face : genCfg.restore", body)
+        self.assertIn("seed: pickSetting(ext, 'seed', ext ? -1 : genCfg.seed)", body)
+
+    def test_external_model_change_uses_that_model_defaults(self):
+        body = js_function("buildGenerateBody")
+        self.assertIn("MODEL_DEFAULTS[model] || MODEL_DEFAULTS.sdxl", body)   # 화면 설정 대신 모델 기본값
+        self.assertIn("pickSetting(ext, 'steps', base.steps)", body)
+        self.assertIn("pickSetting(ext, 'cfg_scale', base.cfg)", body)
+        self.assertIn("pickSetting(ext, 'negative', base.negative || '')", body)
+        self.assertIn("if (model === 'flux' && distilled !== null", body)
+
+    def test_external_call_without_reference_drops_the_reference_sentence(self):
+        prompt = js_function("externalPrompt")
+        self.assertIn("REF_FACE_SENTENCE", prompt)
+        self.assertIn("ext.ref.id !== 'none'", prompt)          # 참조를 줬으면 문장 그대로
+        self.assertIn("'자연스럽고 고화질의 사진으로.'", prompt)
+        build = js_function("buildPrompt")
+        self.assertIn("bits.push(REF_FACE_SENTENCE);", build)   # 화면 프롬프트 문장은 그대로
+
+    def test_script_sends_the_defaults_as_one_argument(self):
+        script = (ROOT / "tools" / "random_batch.py").read_text(encoding="utf-8")
+        self.assertIn('DEFAULT_MODEL = "flux"', script)
+        self.assertIn('DEFAULT_REF = "none"', script)
+        self.assertIn('"--model"', script)
+        self.assertIn('"--ref"', script)
+        self.assertIn('"--restore-face"', script)
+        self.assertIn("args => window.studio.randomBatch(args.count, args.opts)", script)
+        self.assertIn('payload = {"count": count, "opts": opts}', script)
+        self.assertIn("page.evaluate(CALL_JS, payload)", script)
+        self.assertNotIn("randomBatch(%d)", script)
+        self.assertIn("context.close()", script)
+
+    def test_hermes_guide_documents_the_external_defaults(self):
+        guide = (ROOT / "HERMES.md").read_text(encoding="utf-8")
+        self.assertIn("randomBatch(n[, opts])", guide)
+        self.assertIn("플럭스", guide)
+        self.assertIn("ReActor", guide)
+        self.assertIn("`--model`", guide)
+        self.assertIn("`--ref`", guide)
+        self.assertIn("EXT_DEFAULTS", guide)
 
 
 class LightboxAutoplayUiTest(unittest.TestCase):

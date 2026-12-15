@@ -1043,6 +1043,9 @@
       return ((c.desc || '').trim()) || c.text;
     }).join(' · ');
   }
+  /* 화면 프롬프트의 마무리 문장(참조 얼굴 유지). 외부 호출이 참조를 쓰지 않을 때만
+     externalPrompt 가 중립 문장으로 바꿔 넣습니다(화면 문장은 그대로입니다). */
+  var REF_FACE_SENTENCE = '참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로.';
   function buildPrompt(){
     var subj = subjectPromptText(), shot = t('shot'), pose = t('pose'), style = t('style'),
         color = t('color'), mat = t('material'), bg = t('bg'), mood = t('mood'),
@@ -1061,7 +1064,7 @@
     if (mood) bits.push('표정과 분위기는 ' + mood + '.');
     if (light) bits.push('조명은 ' + light + '.');
     if (tex) bits.push('질감과 마감은 ' + tex + '.');
-    bits.push('참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로.');
+    bits.push(REF_FACE_SENTENCE);
     return bits.join(' ');
   }
   function currentPrompt(){
@@ -3207,27 +3210,36 @@
      서버(/api/gallery)는 같은 client_id 의 pending 줄을 재사용하므로, 회차가 서로 줄을 덮어쓰지 않도록 나눕니다. */
   function buildGenerateBody(count, cid){
     var req = currentRequest();
+    var ext = batch.overrides || null;      // 외부 호출일 때만 채워집니다(화면 버튼·수동 생성은 null → 화면 설정 그대로)
+    var model = ext ? ext.model_type : genCfg.model;
+    var base = ext ? (MODEL_DEFAULTS[model] || MODEL_DEFAULTS.sdxl) : genCfg;
     var body = {
       client_id: cid || clientId,
       options: req.options,
-      prompt: req.prompt,
-      ref: req.ref,
-      model_type: genCfg.model,
+      prompt: ext ? externalPrompt(req.prompt, ext) : req.prompt,
+      ref: ext ? ext.ref : req.ref,
+      model_type: model,
       translator: genCfg.translator,
-      restore_face: genCfg.restore,
-      width: genCfg.width,
-      height: genCfg.height,
-      cfg_scale: genCfg.cfg,
-      steps: genCfg.steps,
-      seed: genCfg.seed,
-      negative: genCfg.negative || '',
+      restore_face: ext ? ext.restore_face : genCfg.restore,
+      width: pickSetting(ext, 'width', base.width),
+      height: pickSetting(ext, 'height', base.height),
+      cfg_scale: pickSetting(ext, 'cfg_scale', base.cfg),
+      steps: pickSetting(ext, 'steps', base.steps),
+      seed: pickSetting(ext, 'seed', ext ? -1 : genCfg.seed),
+      negative: pickSetting(ext, 'negative', base.negative || ''),
       count: count
     };
     // Distilled CFG 는 Flux 전용 필드입니다(SDXL 요청에는 넣지 않음).
-    if (genCfg.model === 'flux' && genCfg.distilled !== null && genCfg.distilled !== undefined){
-      body.distilled_cfg_scale = genCfg.distilled;
+    var distilled = pickSetting(ext, 'distilled_cfg_scale', base.distilled);
+    if (model === 'flux' && distilled !== null && distilled !== undefined){
+      body.distilled_cfg_scale = distilled;
     }
     return body;
+  }
+
+  /* 외부 호출이 넘긴 설정(ext)에 값이 있으면 그것을, 없으면 base(화면 설정 또는 그 모델의 기본값)를 씁니다. */
+  function pickSetting(ext, key, fallback){
+    return (ext && ext[key] !== undefined && ext[key] !== null) ? ext[key] : fallback;
   }
 
   function postGenerate(body){
@@ -3267,7 +3279,7 @@
   var BATCH_FAIL_STREAK = 3;    // 연속 실패가 이만큼이면 서버가 응답하지 않는 것으로 보고 남은 회차를 멈춥니다
   var BATCH_POLL_MAX = 4 * 60 * 60 * 1000;   // 대기열이 길 때 갤러리 자동 새로고침을 늘려 두는 상한(4시간)
   var batch = { running:false, cancel:false, total:0, sent:0, failed:0, streak:0,
-                timer:null, lastError:'', resolve:null };
+                timer:null, lastError:'', resolve:null, overrides:null };
 
   /* 직접 입력한 횟수를 1~99 정수로 보정합니다(빈칸·0·음수·문자는 1, 상한 초과는 99 + 안내). */
   function batchCountValue(warn){
@@ -3340,10 +3352,11 @@
 
   /* 배치 상태를 새로 세우고 첫 회차를 시작합니다(화면 버튼과 window.studio 가 함께 씁니다).
      resolve 는 외부 호출이 결과를 받아 갈 때만 넘어옵니다. */
-  function beginBatch(n, resolve){
+  function beginBatch(n, resolve, ov){
     batch.running = true; batch.cancel = false; batch.total = n;
     batch.sent = 0; batch.failed = 0; batch.streak = 0; batch.lastError = '';
     batch.resolve = resolve || null;
+    batch.overrides = ov || null;      // 외부 호출만 값이 있습니다(화면 버튼은 null → 화면 설정 그대로)
     if (batch.timer){ clearTimeout(batch.timer); batch.timer = null; }
     updateBatchUi();
     runBatchRound();
@@ -3415,12 +3428,22 @@
     var sent = batch.sent, total = batch.total, failed = batch.failed;
     var ok = Math.max(sent - failed, 0);
     var stopped = (sent < total);      // 취소·연속 실패로 남은 회차를 보내지 않았습니다
+    var ov = batch.overrides;          // 외부 호출이 쓴 조건(화면 버튼이면 null)
     batch.running = false;
     batch.cancel = stopped;
     updateBatchUi();
     var resolve = batch.resolve;
     batch.resolve = null;
-    if (resolve){ resolve({ requested: total, sent: ok, failed: failed }); }
+    if (resolve){
+      var out = { requested: total, sent: ok, failed: failed };
+      if (ov){                        // 실제로 쓴 모델·참조를 함께 돌려줍니다
+        out.model_type = ov.model_type;
+        out.ref = (ov.ref && ov.ref.id) || 'none';
+        out.restore_face = ov.restore_face;
+      }
+      resolve(out);
+    }
+    batch.overrides = null;           // 다음 수동 생성이 외부 조건을 물려받지 않도록
     if (message){ toast(message); return; }
     if (stopped){
       toast('랜덤 배치를 ' + sent + ' / ' + total + '에서 멈췄어요. 보낸 ' + ok + '건은 서버가 이어서 만들어요.');
@@ -3846,6 +3869,7 @@
   /* ══════════════ 외부 호출용(헤리) ══════════════ */
   /* 화면 클릭 대신 함수를 직접 부르는 쪽(홈서버의 로컬 에이전트 '헤리')을 위한 작은 창구입니다.
      버튼과 같은 내부 함수(shuffleRandom → postGenerate → runBatchRound)를 그대로 쓰므로 동작이 갈라지지 않습니다.
+     조건을 주지 않으면 **플럭스(NF4) + 참조 이미지 없음(ReActor 미적용)** 이 기본입니다(화면 설정은 그대로).
      사용법은 같은 폴더의 HERMES.md, 실행 스크립트는 tools/random_batch.py 를 보세요. */
 
   /* 외부에서 온 횟수를 1~99 정수로 보정합니다(규칙은 batchCountValue 와 같고, 화면의 횟수 칸은 건드리지 않습니다). */
@@ -3857,8 +3881,60 @@
     return v;
   }
 
-  /* 랜덤 배치를 n회 시작하고, 다 보내면 {requested, sent, failed} 로 끝나는 Promise 를 돌려줍니다. */
-  function studioRandomBatch(n){
+  /* 외부 호출의 기본값: 고급 모델(플럭스 NF4) + 참조 이미지 없음(ReActor 미적용).
+     화면(UI)에서 고른 모델·참조 사진은 그대로 두고, 외부에서 부른 배치에만 이 값이 기본으로 들어갑니다.
+     부르는 쪽이 조건을 넘기면 그 값이 우선합니다(예: randomBatch(20, {model_type:'sdxl', ref:'portrait'})). */
+  var EXT_DEFAULTS = { model_type:'flux', ref:'none', restore_face:'off' };
+
+  /* opts.ref → 요청 본문의 ref. 없음·빈 값·'none' 은 참조 없음(ReActor 를 붙이지 않습니다). */
+  function studioRefOption(raw){
+    if (raw === null || raw === undefined) return { id:'none', label:'참조 없음' };
+    var id = (typeof raw === 'string') ? raw.trim() : String((raw && raw.id) || '').trim();
+    if (!id || id === 'none') return { id:'none', label:'참조 없음' };
+    var found = D.refs.filter(function(r){ return r.id === id; })[0] || null;
+    if (!found){
+      throw new Error("참조 '" + id + "' 를 찾지 못했습니다. 쓸 수 있는 참조: "
+        + D.refs.map(function(r){ return r.id; }).join(', '));
+    }
+    return { id: found.id, label: found.label, url: found.url || null, file: found.file || null };
+  }
+
+  /* 외부 호출이 넘긴 조건을 검증해 그대로 쓸 설정으로 만듭니다. 아무것도 없으면 EXT_DEFAULTS.
+     모델을 바꾸면 해상도·스텝·CFG·네거티브는 그 모델의 기본값을 씁니다(화면 쪽 설정은 읽지 않습니다). */
+  function studioBatchOptions(opts){
+    if (opts === null || opts === undefined) opts = {};
+    if (typeof opts !== 'object' || Object.prototype.toString.call(opts) === '[object Array]'){
+      throw new Error('조건(opts)은 {model_type, ref, restore_face} 같은 객체로 넘겨 주세요.');
+    }
+    var model = String(opts.model_type || opts.model || EXT_DEFAULTS.model_type).trim().toLowerCase();
+    if (model !== 'flux' && model !== 'sdxl'){
+      throw new Error("model_type 은 'flux' 또는 'sdxl' 이어야 합니다(받은 값: " + model + ").");
+    }
+    var ref = studioRefOption(opts.ref);
+    var restore = String(opts.restore_face || '').trim();
+    if (restore !== 'None' && restore !== 'CodeFormer' && restore !== 'off'){
+      // 참조가 없으면 ReActor 를 붙이지 않고, 참조를 지정했으면 얼굴 교체를 켭니다.
+      restore = (ref.id === 'none') ? 'off' : 'None';
+    }
+    var out = { model_type: model, ref: ref, restore_face: restore };
+    ['width', 'height', 'steps', 'cfg_scale', 'negative', 'seed', 'distilled_cfg_scale']
+      .forEach(function(key){
+        if (opts[key] !== undefined && opts[key] !== null) out[key] = opts[key];
+      });
+    return out;
+  }
+
+  /* 참조 이미지를 쓰지 않는 외부 호출에서는 '참조 이미지의 얼굴…' 문장이 맞지 않으므로 중립 문장으로 바꿉니다.
+     화면이 만드는 프롬프트(buildPrompt)는 그대로입니다. */
+  function externalPrompt(prompt, ext){
+    var text = prompt || '';
+    if (!ext || (ext.ref && ext.ref.id !== 'none')) return text;
+    return text.split(REF_FACE_SENTENCE).join('자연스럽고 고화질의 사진으로.');
+  }
+
+  /* 랜덤 배치를 n회 시작하고, 다 보내면 {requested, sent, failed, model_type, ref, restore_face} 로 끝나는
+     Promise 를 돌려줍니다. opts 를 주지 않으면 플럭스 + 참조 없음(ReActor 미적용)으로 돕니다. */
+  function studioRandomBatch(n, opts){
     return new Promise(function(resolve, reject){
       if (!window.studio.ready){
         reject(new Error('앱이 아직 준비되지 않았습니다. window.studio.ready 가 true 가 될 때까지 기다려 주세요.'));
@@ -3873,18 +3949,30 @@
         return;
       }
       var total = studioBatchCount(n);
+      var ov;
+      try {
+        ov = studioBatchOptions(opts);      // 기본: 플럭스 + 참조 없음 → ReActor 미적용
+      } catch(err){
+        reject(err);
+        return;
+      }
       if (manualText !== null){
         manualText = null;      // 회차마다 조합이 달라져야 하므로 자동 조합으로 되돌립니다
         renderPrompt();
       }
-      beginBatch(total, resolve);
+      beginBatch(total, resolve, ov);
     });
   }
 
   window.studio = {
     ready: false,
-    /* window.studio.randomBatch(20) → Promise<{requested:20, sent:18, failed:2}> */
-    randomBatch: function(n){ return studioRandomBatch(n); },
+    /* 외부 호출의 기본값(참고용). 화면 설정과는 무관합니다. */
+    defaults: { model_type: EXT_DEFAULTS.model_type, ref: EXT_DEFAULTS.ref,
+                restore_face: EXT_DEFAULTS.restore_face },
+    /* window.studio.randomBatch(20) → 기본값(플럭스·참조 없음)으로 시작
+       window.studio.randomBatch(20, {model_type:'sdxl', ref:'portrait'}) → 넘긴 조건이 우선
+       → Promise<{requested:20, sent:18, failed:2, model_type:'flux', ref:'none', restore_face:'off'}> */
+    randomBatch: function(n, opts){ return studioRandomBatch(n, opts); },
     /* window.studio.stop() → {stopped, done, total} */
     stop: function(){
       var was = batch.running;

@@ -331,17 +331,24 @@ ReActor 얼굴 교체가 **`적용 안 함`** 이면 그리드가 접히고 안�
 | 항목 | 설명 |
 | --- | --- |
 | `window.studio.ready` | 칩 목록이 들어와 준비되면 `true` |
-| `window.studio.randomBatch(n)` | 랜덤 배치 n회(1~99) 시작 → `Promise<{requested, sent, failed}>` — 버튼과 같은 내부 경로 |
+| `window.studio.defaults` | 외부 호출 기본값 → `{model_type:'flux', ref:'none', restore_face:'off'}` |
+| `window.studio.randomBatch(n[, opts])` | 랜덤 배치 n회(1~99) 시작 → `Promise<{requested, sent, failed, model_type, ref, restore_face}>` — 버튼과 같은 내부 경로 |
 | `window.studio.stop()` | 진행 중이면 중단 → `{stopped, done, total}` |
 | `window.studio.status()` | `{running, done, total, failed}` |
 
+**외부 호출 기본값은 플럭스(NF4) + 참조 이미지 없음(ReActor 미적용)입니다.** 화면에서 고른 모델·참조 사진은
+그대로 두고, 밖에서 부른 배치에만 이 값이 들어갑니다(참조 사진에서 처음 잡히는 얼굴이 사진마다 달라지는 문제를 피하려는 것).
+`opts` 로 넘기면 그 값이 우선합니다 — `randomBatch(20, {model_type:'sdxl', ref:'portrait'})`.
+
 ```bash
 cd ~/Shakim/local-photo-studio
-python3 tools/random_batch.py 20      # {"requested": 20, "sent": 20, "failed": 0}
+python3 tools/random_batch.py 20      # 기본: 플럭스 + 참조 없음
+# {"requested": 20, "sent": 20, "failed": 0, "model_type": "flux", "ref": "none", "restore_face": "off"}
+python3 tools/random_batch.py 20 --model sdxl --ref portrait
 ```
 
 스크립트는 **영속 프로필**(기본 `~/.local/share/local-photo-studio/playwright-profile`, 0700)을 써서
-화면에서 맞춰 둔 설정(프리셋·마지막 조합·모델·ReActor 얼굴)을 그대로 이어 갑니다.
+화면에서 맞춰 둔 **칩 조합·프리셋·번역기**를 그대로 이어 갑니다(모델·참조·ReActor 는 `opts` 로만 정해집니다).
 
 
 ### 4-4. 갤러리 자동 재생(슬라이드쇼)
@@ -501,8 +508,10 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
   300~400ms 간격으로 다음 회차를 보내는지, 진행 표시가 `n / N 요청 보냄` · 끝에 `건 요청 완료 · 대기열에서 생성 중` 인지,
   실패 수를 따로 세고 3회 연속 실패에 멈추는지, 회차마다 `client_id` 가 다른지,
   랜덤 재선택이 `shuffleRandom` 한 곳에서 랜덤 버튼과 공유되는지
-- **외부 호출(`window.studio`)**: `ready`·`randomBatch`·`stop`·`status` 가 있고, `randomBatch` 가 클릭 흉내 없이
+- **외부 호출(`window.studio`)**: `ready`·`defaults`·`randomBatch(n[, opts])`·`stop`·`status` 가 있고, `randomBatch` 가 클릭 흉내 없이
   버튼과 같은 `beginBatch` → `runBatchRound` 경로를 쓰는지, 인자를 1~99 로 보정하면서 화면 횟수 칸은 건드리지 않는지,
+  조건(`opts`)을 주지 않으면 **플럭스 + 참조 없음(ReActor 미적용)** 으로 돕는지, 넘긴 모델·참조가 그 값을 덮어쓰는지,
+  화면 버튼 경로(`beginBatch(n, null)`)는 화면 설정을 그대로 쓰는지,
   `ready` 가 칩 목록을 받은 뒤에만 `true` 가 되는지, `HERMES.md`·`tools/random_batch.py` 가 있는지
 - **자동 재생**: 재생·간격 선택이 라이트박스 우측 상단(제목 오른쪽·닫기 왼쪽)인지, 간격 2·3·5·10초(기본 3초)인지,
   화면 순서(`getLightboxNavList`)대로 넘어가며 끝에서 `% list.length` 로 처음에 돌아오는지,
@@ -531,6 +540,6 @@ esprima(`pip install esprima`)가 없으면 문법 검사 두 항목은 건너�
 | `run.sh` | 리눅스(홈서버) 실행 — `.env` 준비, `.venv`, `--bg`/`--status`/`--stop` |
 | `tests/test_generation.py` | 모의 서버 기반 백엔드 테스트 + 화면(index.html) 정적 점검 |
 | `tools/check_html.py` | index.html 만 따로 점검: 인라인 JS 문법(esprima)·id 중복·참조 누락·태그 짝 |
-| `tools/random_batch.py` | 밖에서(헤리) 「랜덤으로 n장」 실행 — Playwright로 `window.studio.randomBatch(n)` 호출 |
-| `HERMES.md` | 헤리용 사용 안내(전제·실행·반환값·주의·실패 대처·프로필) |
+| `tools/random_batch.py` | 밖에서(헤리) 「랜덤으로 n장」 실행 — Playwright로 `window.studio.randomBatch(n, opts)` 호출(기본 플럭스 + 참조 없음) |
+| `HERMES.md` | 헤리용 사용 안내(기본값·opts·전제·실행·반환값·주의·실패 대처·프로필) |
 | `data/` | 실행하면 생기는 DB·사진 (git 제외) |
