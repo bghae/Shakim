@@ -80,6 +80,17 @@
   .groups tr:last-child td{ border-bottom:0; }
   .groups .key{ font-family:var(--mono); font-size:11.5px; color:var(--muted); }
 
+  /* 갤러리 상태별 일괄 삭제 — 상태 하나를 라디오로 고르고, 체크 + 2단계 확인을 거쳐 지웁니다. */
+  .bulktable input[type=radio]{ width:17px; height:17px; accent-color:var(--block); margin:0;
+    display:block; cursor:pointer; }
+  .bulktable tr.off td{ color:var(--muted); opacity:.65; }
+  .bulktable tr.off input[type=radio]{ cursor:not-allowed; }
+  .bulktable tr.on td{ font-weight:700; }
+  .bulktable td.num small{ font-family:var(--body); font-size:11px; font-weight:500; }
+  .bulktable .desc{ font-size:11.5px; color:var(--muted); font-weight:400; font-family:var(--body); }
+  .selinfo{ font-size:13px; color:var(--muted); font-weight:600; }
+  .selinfo b{ color:var(--ink); }
+
   .danger{ border-color:var(--block); }
   .danger h2{ color:var(--block); }
   .warnbox{ background:var(--block-soft); border:1px solid var(--block); border-radius:var(--r);
@@ -123,7 +134,7 @@
   <div class="top">
     <div>
       <p class="eyebrow">LOCAL PHOTO STUDIO · ADMIN</p>
-      <h1>관리자 <span class="dot">·</span> 옵션 카탈로그</h1>
+      <h1>관리자 <span class="dot">·</span> 카탈로그와 갤러리</h1>
       <p class="sub">평소 스튜디오 화면과 따로 떨어진 관리 페이지입니다. 이 주소(<code>/admin</code>)로만 들어올 수 있어요.</p>
     </div>
     <a class="back" href="/">← 스튜디오로 돌아가기</a>
@@ -131,6 +142,40 @@
 
   <section class="cards" id="cards">
     <div class="card"><div class="k">옵션 카탈로그</div><div class="v">— <small>불러오는 중</small></div></div>
+  </section>
+
+  <section class="panel danger" id="galleryBulkPanel">
+    <h2>🧹 갤러리 상태별 일괄 삭제</h2>
+    <p>고른 <b>상태 하나</b>의 갤러리 카드를 <b>DB 기준으로 한 번에</b> 지웁니다. 아래 건수는 화면에 불러온
+      40장이 아니라 DB 전체 건수입니다(위 카드와 같은 값).</p>
+    <div class="warnbox">
+      <ul>
+        <li>지운 카드의 <b>사진 파일(files/)과 기록</b>이 함께 사라지고, <b>되돌리기(실행 취소)는 없습니다.</b></li>
+        <li><b>전체</b>는 갤러리의 모든 카드를 지웁니다.</li>
+        <li><b>대기중</b>은 아직 만들어지지 않은 카드까지 지웁니다 — 대기열에 남아 있어도 그 카드는 만들지 않습니다.</li>
+        <li><code>assets/</code> 의 기본 샘플 사진은 건드리지 않고, 프리셋·참조 이미지·옵션 카탈로그도 지우지 않습니다.</li>
+      </ul>
+    </div>
+    <table class="groups bulktable" id="bulkTable">
+      <thead><tr><th>고르기</th><th>상태</th><th class="key">filter</th><th class="num">지울 건수</th></tr></thead>
+      <tbody><tr><td colspan="4">—</td></tr></tbody>
+    </table>
+    <label class="checkline" for="bulkChk" style="margin-top:14px">
+      <input type="checkbox" id="bulkChk">
+      <span>위 내용을 확인했고, 고른 상태의 갤러리 항목을 지우겠습니다.</span>
+    </label>
+    <div class="row">
+      <button class="btn danger" id="btnBulk" type="button" disabled>선택한 상태 일괄 삭제</button>
+      <span class="selinfo" id="bulkSel">상태를 고르세요</span>
+    </div>
+    <div class="confirmbox" id="bulkConfirmBox" hidden>
+      <p id="bulkFinalMsg">마지막 확인입니다.</p>
+      <div class="row">
+        <button class="btn danger" id="btnBulkFinal" type="button">정말 삭제합니다</button>
+        <button class="btn ghost" id="btnBulkCancel" type="button">취소</button>
+      </div>
+    </div>
+    <p class="msg" id="bulkMsg" role="status"></p>
   </section>
 
   <section class="panel">
@@ -176,6 +221,17 @@
 
 <script>
   var summary = null;
+
+  /* 갤러리 일괄 삭제 — 서버(app.py GALLERY_FILTERS)와 같은 5개 상태. [값, 보이는 이름, 설명]. */
+  var BULK_FILTERS = [
+    ['all', '전체', '갤러리의 모든 카드'],
+    ['fav', '★ 즐겨찾기', '즐겨찾기(favorite=1)로 표시한 카드'],
+    ['pending', '대기중', '아직 만들어지지 않은 카드(pending + generating)'],
+    ['error', '실패', '생성이 실패해 사유가 달린 카드'],
+    ['blocked', '차단', '안전 필터에 막힌 카드']
+  ];
+  var bulkFilter = null;        // 지금 고른 상태 키
+  var bulkArmed = false;        // 마지막 확인줄을 열어 둔 상태
 
   function $(id){ return document.getElementById(id); }
 
@@ -228,6 +284,7 @@
   function render(d){
     summary = d;
     renderCards(d);
+    renderBulk(d);
     renderGroups(d);
     $('foot').textContent = '데이터 폴더 ' + d.data_dir + ' · DB ' + d.db + ' · ' + d.now;
   }
@@ -247,6 +304,140 @@
     el.textContent = text;
     el.className = 'msg' + (kind ? ' ' + kind : '');
   }
+
+  /* ────────────────── 갤러리 상태별 일괄 삭제 ────────────────── */
+  /* 건수는 /api/admin/summary 의 gallery.counts(DB 기준)를 그대로 씁니다 — 갤러리 화면의 칩 숫자와 같은 값입니다. */
+  function bulkCounts(){
+    return (summary && summary.gallery && summary.gallery.counts) || {};
+  }
+
+  function bulkCount(key){
+    var n = bulkCounts()[key];
+    return typeof n === 'number' ? n : 0;
+  }
+
+  function bulkLabel(key){
+    for (var i = 0; i < BULK_FILTERS.length; i++){
+      if (BULK_FILTERS[i][0] === key) return BULK_FILTERS[i][1];
+    }
+    return key || '';
+  }
+
+  function setBulkMsg(text, kind){
+    var el = $('bulkMsg');
+    el.textContent = text;
+    el.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function closeBulkConfirm(){
+    bulkArmed = false;
+    $('bulkConfirmBox').hidden = true;
+    $('btnBulkFinal').disabled = false;
+    $('btnBulkCancel').disabled = false;
+    syncBulk();
+  }
+
+  /* 고른 상태와 건수를 보여 주고, 체크 + 건수>0 일 때만 큰 버튼이 살아납니다. */
+  function syncBulk(){
+    var n = bulkFilter ? bulkCount(bulkFilter) : 0;
+    var btn = $('btnBulk');
+    var ck = $('bulkChk').checked;
+    btn.disabled = bulkArmed || !(bulkFilter && n > 0 && ck);
+    btn.title = !bulkFilter ? '상태를 먼저 고르세요'
+      : (n <= 0 ? ('[' + bulkLabel(bulkFilter) + '] 에 지울 항목이 없습니다')
+        : (!ck ? '위 확인 체크박스를 먼저 누르세요'
+          : ('[' + bulkLabel(bulkFilter) + '] ' + n + '건을 지웁니다')));
+    $('bulkSel').innerHTML = bulkFilter
+      ? ('고른 상태: <b>[' + esc(bulkLabel(bulkFilter)) + '] ' + n + '건</b>')
+      : '상태를 고르세요';
+  }
+
+  function renderBulk(d){
+    var counts = (d.gallery && d.gallery.counts) || {};
+    // 지우고 나서(또는 다른 곳에서 지워져) 고른 상태가 0건이 되면 고른 것도 풀고 확인줄도 닫습니다.
+    if (bulkFilter && !(counts[bulkFilter] > 0)){
+      bulkFilter = null;
+      closeBulkConfirm();
+    }
+    var rows = BULK_FILTERS.map(function(f){
+      var key = f[0], n = counts[key] || 0, off = n <= 0;
+      return '<tr class="' + (off ? 'off' : (bulkFilter === key ? 'on' : '')) + '">' +
+        '<td><input type="radio" name="bulkFilter" value="' + esc(key) + '"' +
+          (bulkFilter === key ? ' checked' : '') + (off ? ' disabled' : '') +
+          ' aria-label="' + esc(f[1]) + '" title="' + esc(f[2]) + '"></td>' +
+        '<td>' + esc(f[1]) + '<br><span class="desc">' + esc(f[2]) + '</span></td>' +
+        '<td class="key">' + esc(key) + '</td>' +
+        '<td class="num">' + n + (off ? ' <small>없음</small>' : '') + '</td></tr>';
+    }).join('');
+    $('bulkTable').querySelector('tbody').innerHTML = rows;
+    Array.prototype.forEach.call($('bulkTable').querySelectorAll('input[name=bulkFilter]'),
+      function(inp){
+        inp.onchange = function(){
+          bulkFilter = this.value;
+          setBulkMsg('', '');
+          closeBulkConfirm();
+          renderBulk(summary);        // 고른 줄 표시(굵게)를 다시 칠합니다
+        };
+      });
+    syncBulk();
+  }
+
+  function bulkMessage(){
+    var n = bulkCount(bulkFilter), name = bulkLabel(bulkFilter);
+    if (bulkFilter === 'all'){
+      return '마지막 확인입니다. [전체] ' + n + '건 — 갤러리의 사진과 기록이 모두 사라지며 되돌릴 수 없습니다.';
+    }
+    return '마지막 확인입니다. [' + name + '] ' + n + '건을 지웁니다. 이 작업은 되돌릴 수 없습니다.';
+  }
+
+  function armBulk(){
+    var n = bulkFilter ? bulkCount(bulkFilter) : 0;
+    if (!bulkFilter || n <= 0){ closeBulkConfirm(); return; }
+    bulkArmed = true;
+    $('bulkFinalMsg').textContent = bulkMessage();
+    $('bulkConfirmBox').hidden = false;
+    syncBulk();
+    $('btnBulkFinal').focus();
+  }
+
+  function runBulk(){
+    if (!bulkFilter || bulkCount(bulkFilter) <= 0){ closeBulkConfirm(); return; }
+    var filter = bulkFilter, name = bulkLabel(filter), n = bulkCount(filter);
+    $('btnBulkFinal').disabled = true;
+    $('btnBulkCancel').disabled = true;
+    setBulkMsg('[' + name + '] ' + n + '건을 지우는 중…', '');
+    fetch('/api/gallery/bulk-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filter: filter })
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d || !d.ok) throw new Error((d && d.error) || 'bulk_failed');
+      setBulkMsg(d.deleted
+        ? ('[' + name + '] ' + d.deleted + '건을 지웠습니다. 갤러리에 ' + d.gallery_total + '건 남았습니다.')
+        : ('[' + name + '] 에 지울 항목이 없었습니다.'), 'ok');
+      bulkFilter = null;
+      $('bulkChk').checked = false;
+      return load();          // 요약 카드·건수를 바로 다시 읽습니다(전체 새로고침 없이)
+    }).catch(function(e){
+      setBulkMsg('지우지 못했습니다: ' + e.message, 'err');
+    }).then(function(){
+      $('btnBulkFinal').disabled = false;
+      $('btnBulkCancel').disabled = false;
+      closeBulkConfirm();
+    });
+  }
+
+  $('bulkChk').addEventListener('change', function(){
+    if (!this.checked) closeBulkConfirm();
+    syncBulk();
+  });
+
+  $('btnBulk').addEventListener('click', armBulk);
+  $('btnBulkFinal').addEventListener('click', runBulk);
+  $('btnBulkCancel').addEventListener('click', function(){
+    setBulkMsg('취소했습니다. 갤러리는 그대로입니다.', '');
+    closeBulkConfirm();
+  });
 
   function resetUi(){
     $('confirmBox').hidden = true;
@@ -293,6 +484,7 @@
   load().catch(function(e){
     $('catalogLine').textContent = '상태를 불러오지 못했습니다: ' + e.message;
     setMsg('상태를 불러오지 못했습니다: ' + e.message, 'err');
+    setBulkMsg('상태를 불러오지 못했습니다: ' + e.message, 'err');
   });
 </script>
 </body>

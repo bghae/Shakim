@@ -1196,12 +1196,22 @@ ADMIN_TEXT = (ROOT / "admin.html").read_text(encoding="utf-8")
 ADMIN_SCRIPT = "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", ADMIN_TEXT, re.S | re.I))
 
 
-def js_function(name):
+def js_function_in(src, name):
     """인라인 스크립트에서 `function 이름(...){ ... }` 본문을 잘라 옵니다(들여쓰기 기준)."""
-    m = re.search(r"function %s\(.*?\n  \}" % re.escape(name), HTML_SCRIPT, re.S)
+    m = re.search(r"function %s\(.*?\n  \}" % re.escape(name), src, re.S)
     if not m:
         raise AssertionError("%s 함수를 찾지 못했습니다" % name)
     return m.group(0)
+
+
+def js_function(name):
+    """메인 화면(index.html) 인라인 스크립트의 함수 본문."""
+    return js_function_in(HTML_SCRIPT, name)
+
+
+def admin_function(name):
+    """관리자 페이지(admin.html) 인라인 스크립트의 함수 본문."""
+    return js_function_in(ADMIN_SCRIPT, name)
 
 
 class RandomBatchUiTest(unittest.TestCase):
@@ -1736,6 +1746,19 @@ class GalleryBulkDeleteTest(unittest.TestCase):
         self.assertTrue(again["ok"])
         self.assertEqual(third["deleted"], 0)
 
+    def test_admin_summary_shows_the_same_counts_before_and_after(self):
+        """관리자 화면의 건수(/api/admin/summary)가 갤러리 카운트와 같고, 일괄 삭제 뒤 바로 줄어드는지."""
+        mine = self._seed()
+        rows = self._allrows(mine)
+        before = self.client.get("/api/admin/summary").get_json()
+        self.assertEqual(before["gallery"]["counts"], self._counts_of(rows))
+        gone = self._gone(rows, "error")
+        data = self._bulk("error").get_json()
+        after = self.client.get("/api/admin/summary").get_json()
+        self.assertEqual(after["gallery"]["counts"], self._counts_of(rows, gone))
+        self.assertEqual(after["gallery"]["total"], before["gallery"]["total"] - data["deleted"])
+        self.assertEqual(after["gallery"]["counts"]["error"], 0)
+
     def test_unknown_filter_is_rejected_with_400(self):
         rows = self._seed()
         for bad in ("done", "nope", "", None, 3):
@@ -1819,7 +1842,12 @@ class GalleryBulkDeleteTest(unittest.TestCase):
 
 
 class GalleryFilterBulkUiTest(unittest.TestCase):
-    """갤러리 화면 — 5개 상태 필터와 일괄 삭제 버튼·확인창(브라우저 없이 구조로 확인)."""
+    """갤러리 화면 — 5개 상태 필터(브라우저 없이 구조로 확인).
+
+    상태별 **일괄 삭제**는 메인 화면에서 빼고 관리자 페이지(/admin)로 옮겼습니다.
+    그쪽 화면은 AdminGalleryBulkDeleteUiTest 가, 백엔드(/api/gallery/bulk-delete)는
+    GalleryBulkDeleteTest 가 확인합니다.
+    """
 
     @staticmethod
     def filter_block():
@@ -1855,44 +1883,89 @@ class GalleryFilterBulkUiTest(unittest.TestCase):
         self.assertIn("typeof counts[key] === 'number'", count)
         self.assertIn("d.gallery_counts", js_function("applyData"))
 
-    def test_bulk_button_sits_just_left_of_refresh_with_a_danger_tone(self):
+    def test_gallery_toolbar_keeps_only_the_refresh_button(self):
+        """갤러리 상단은 상태 필터와 `새로고침` 만 — 되돌릴 수 없는 버튼은 이 화면에 두지 않습니다."""
         actions = self.gallery_actions()
-        bulk = actions.index('id="btnGalleryBulkDelete"')
-        refresh = actions.index('id="btnGalleryRefresh"')
-        self.assertLess(bulk, refresh)                        # 새로고침 바로 왼쪽
-        self.assertEqual(actions.count('id="btnGalleryBulkDelete"'), 1)
-        self.assertIn("btn-bulk-danger", actions)
-        self.assertIn("일괄 삭제", actions)
-        css = re.search(r"\.btn-bulk-danger\{[^}]*\}", HTML_TEXT).group(0)
-        self.assertIn("background:var(--block)", css.replace(" ", ""))   # 붉은 톤
+        self.assertIn('id="btnGalleryRefresh"', actions)
+        self.assertNotIn("btnGalleryBulkDelete", actions)
+        self.assertNotIn("btn-bulk-danger", actions)
+        self.assertNotIn("bulkconfirm", actions)
+        self.assertNotIn("일괄 삭제", actions)
+        self.assertIn('id="galleryFilters"', HTML_TEXT)       # 필터 5종은 그대로
 
-    def test_confirm_names_the_filter_and_the_db_count_before_deleting(self):
-        msg = js_function("bulkDeleteMessage")
-        self.assertIn("galleryFilterCount(galleryFilter)", msg)
-        self.assertIn("galleryFilterName(galleryFilter)", msg)
-        self.assertIn("'현재 선택된 ['", msg)
-        self.assertIn("되돌릴 수 없습니다", msg)
-        self.assertIn("갤러리 사진과 기록이 모두 사라지며", msg)        # 전체 삭제 경고
-        arm = js_function("armBulkDelete")
-        self.assertIn("bulkDeleteMessage()", arm)
-        self.assertIn("runBulkDelete()", arm)                 # 확인을 눌러야 실행
-        self.assertNotIn("fetch(", arm)                      # 확인 전에는 요청 없음
+    def test_bulk_delete_left_no_trace_on_the_main_screen(self):
+        """버튼·확인줄·CSS·스크립트까지 메인 화면에서 모두 빠졌는지(관리자 화면에만 남김)."""
+        for gone in ("btnGalleryBulkDelete", "btn-bulk-danger", "bulkconfirm",
+                     "galleryBulkConfirm", "bulkDeleteMessage", "syncBulkDeleteButton",
+                     "armBulkDelete", "runBulkDelete", "galleryFilterName"):
+            self.assertNotIn(gone, HTML_TEXT, gone)
+        self.assertNotIn("api/gallery/bulk-delete", HTML_TEXT)   # 요청은 관리자 화면에서만
+        self.assertNotIn("\uC77C\uAD04 \uC0AD\uC81C", HTML_SCRIPT)   # 화면 스크립트에 남은 말도 없음
 
-    def test_button_is_disabled_and_quiet_when_the_filter_is_empty(self):
-        sync = js_function("syncBulkDeleteButton")
-        self.assertIn("btn.disabled = n <= 0", sync)
-        arm = js_function("armBulkDelete")
+
+class AdminGalleryBulkDeleteUiTest(unittest.TestCase):
+    """관리자 페이지(/admin)의 **갤러리 상태별 일괄 삭제** — 메인 갤러리에서 옮겨 온 기능(구조 확인)."""
+
+    @staticmethod
+    def bulk_block():
+        return re.search(r"var BULK_FILTERS = \[.*?\];", ADMIN_SCRIPT, re.S).group(0)
+
+    def test_section_sits_in_the_admin_page_with_the_five_states(self):
+        self.assertIn("갤러리 상태별 일괄 삭제", ADMIN_TEXT)
+        for html_id in ('id="bulkTable"', 'id="bulkChk"', 'id="btnBulk"',
+                        'id="bulkConfirmBox"', 'id="btnBulkFinal"', 'id="btnBulkCancel"'):
+            self.assertIn(html_id, ADMIN_TEXT)
+        block = self.bulk_block()
+        self.assertEqual(re.findall(r"\['([a-z]+)'", block),
+                         ["all", "fav", "pending", "error", "blocked"])
+        for label in ("'전체'", "'★ 즐겨찾기'", "'대기중'", "'실패'", "'차단'"):
+            self.assertIn(label, block)
+
+    def test_counts_come_from_the_admin_summary(self):
+        self.assertIn("summary.gallery.counts", admin_function("bulkCounts"))   # DB 기준 건수
+        render = admin_function("renderBulk")
+        self.assertIn("d.gallery.counts", render)
+        self.assertIn("renderBulk(d)", admin_function("render"))                # 요약을 읽을 때마다 다시
+
+    def test_empty_state_is_disabled_and_cannot_be_deleted(self):
+        render = admin_function("renderBulk")
+        self.assertIn("off = n <= 0", render)
+        self.assertIn("(off ? ' disabled' : '')", render)        # 0건이면 고를 수 없음
+        sync = admin_function("syncBulk")
+        self.assertIn("n > 0", sync)
+        self.assertIn("btn.disabled", sync)
+        arm = admin_function("armBulk")
         self.assertIn("n <= 0", arm)
-        self.assertIn("지울 항목이 없어요", arm)
+        self.assertNotIn("fetch(", arm)                          # 확인 전에는 요청 없음
 
-    def test_delete_request_goes_after_the_confirm_and_refreshes_the_gallery(self):
-        run = js_function("runBulkDelete")
-        self.assertIn("fetch('api/gallery/bulk-delete'", run)
+    def test_two_step_confirm_shows_the_state_name_and_db_count(self):
+        msg = admin_function("bulkMessage")
+        self.assertIn("bulkCount(bulkFilter)", msg)
+        self.assertIn("bulkLabel(bulkFilter)", msg)
+        self.assertIn("되돌릴 수 없습니다", msg)
+        self.assertIn("[전체]", msg)                            # 전체 삭제 경고
+        arm = admin_function("armBulk")
+        self.assertIn("bulkMessage()", arm)
+        self.assertIn("$('bulkConfirmBox').hidden = false", arm)
+        self.assertNotIn("fetch(", arm)
+        # 체크박스 + 2단계 확인 — 체크 없이는 큰 버튼이 잠깁니다.
+        self.assertIn("$('bulkChk').checked", admin_function("syncBulk"))
+        self.assertIn('id="bulkChk"', ADMIN_TEXT)
+
+    def test_every_id_the_admin_script_reaches_exists(self):
+        """관리자 스크립트는 $(\'이름\') 로 요소를 찾습니다 — 오타(없는 id)를 여기서 잡습니다."""
+        ids = set(re.findall(r'id="([A-Za-z0-9_-]+)"', ADMIN_TEXT))
+        used = set(re.findall(r"\$\(\'([A-Za-z0-9_-]+)\'\)", ADMIN_SCRIPT))
+        self.assertEqual(sorted(used - ids), [])
+
+    def test_delete_uses_the_same_backend_then_reloads_the_summary(self):
+        run = admin_function("runBulk")
+        self.assertIn("fetch('/api/gallery/bulk-delete'", run)      # 갤러리와 같은 백엔드
         self.assertIn("JSON.stringify({ filter: filter })", run)
-        self.assertIn("refresh();", run)                     # 끝나면 목록·건수 최신화
-        self.assertIn("j.gallery_counts", run)
-        self.assertIn("$('#btnGalleryBulkDelete').onclick = armBulkDelete;", HTML_SCRIPT)
-        self.assertEqual(HTML_SCRIPT.count("fetch('api/gallery/bulk-delete'"), 1)
+        self.assertIn("return load()", run)                       # /api/admin/summary 즉시 갱신
+        self.assertIn("d.deleted", run)
+        self.assertIn("d.gallery_total", run)
+        self.assertEqual(ADMIN_SCRIPT.count("/api/gallery/bulk-delete"), 1)
 
 
 class AdminCatalogTest(unittest.TestCase):
@@ -1936,6 +2009,9 @@ class AdminCatalogTest(unittest.TestCase):
         self.assertIn("text/html", res.headers["Content-Type"])
         html = res.get_data(as_text=True)
         self.assertIn("카탈로그 초기화", html)
+        self.assertIn("갤러리 상태별 일괄 삭제", html)               # 갤러리 화면에서 옮겨 온 기능
+        self.assertIn('id="bulkTable"', html)
+        self.assertIn('id="bulkConfirmBox"', html)                 # 2단계 확인
         self.assertIn('id="confirmChk"', html)                  # 체크 없이는 버튼이 잠김
         self.assertIn('id="btnResetFinal"', html)               # 2단계 확인
         self.assertIn("/api/admin/catalog-reset", html)
