@@ -57,6 +57,18 @@ PRESETS = {
 
 MODEL_TYPES = ("flux", "sdxl")
 
+# img2img 기본값
+DEFAULT_DENOISING_STRENGTH = 0.50
+STRENGTH_MIN = 0.05
+STRENGTH_MAX = 0.95
+STRENGTH_STEP = 0.05
+
+# 밑그림 비율 자동 맞춤(img2img 해상도 'auto')에 쓰는 값
+SIZE_MULTIPLE = 64          # 가로·세로를 64의 배수로 맞춥니다(Forge 가 가장 다루기 쉬운 단위)
+SIZE_MIN_EDGE = 1024        # 긴 변의 시작값
+SIZE_MAX_EDGE = 1216        # 긴 변의 상한(이보다 키우면 생성 시간만 늘어납니다)
+SIZE_MIN_SHORT = 512        # 짧은 변이 이보다 작아지면 긴 변을 64씩 키워 봅니다
+
 
 class ForgeError(RuntimeError):
     """로컬 Forge API 단계에서 난 오류. 화면에 그대로 보여 줄 수 있는 한국어 메시지."""
@@ -75,6 +87,55 @@ def checkpoint_for(model_type: str) -> str:
 def _short(text: str, limit: int = 400) -> str:
     text = (text or "").strip()
     return text if len(text) <= limit else text[:limit] + " ..."
+
+
+def _round_to(value: float, multiple: int) -> int:
+    """가까운 배수로 반올림합니다(0 이하로는 내려가지 않음)."""
+    return max(multiple, int(round(float(value) / multiple)) * multiple)
+
+
+def auto_img2img_size(width, height, *, min_edge: int = SIZE_MIN_EDGE,
+                      max_edge: int = SIZE_MAX_EDGE, multiple: int = SIZE_MULTIPLE,
+                      min_short: int = SIZE_MIN_SHORT) -> tuple:
+    """밑그림의 원본 비율을 지키면서 64의 배수인 적정 크기를 계산합니다.
+
+    긴 변은 min_edge(1024)에서 시작해 필요하면 multiple(64)씩 max_edge(1216)까지 키우고,
+    짧은 변은 그 비율로 계산해 64의 배수로 반올림합니다. 그래서
+      1:1    → 1024 x 1024
+      2:3    → 704 x 1024   (세로 그림은 그대로 세로로)
+      3:2    → 1024 x 704   (가로 그림은 가로로)
+    처럼 원본 비율이 유지됩니다. 너무 길쭉한 그림은 짧은 변이 min_short 아래로 내려가지 않도록
+    긴 변을 키워 보고, 그래도 모자라면 비율을 지키는 쪽을 택합니다.
+    """
+    try:
+        w = int(round(float(width)))
+        h = int(round(float(height)))
+    except (TypeError, ValueError):
+        return min_edge, min_edge
+    if w <= 0 or h <= 0:
+        return min_edge, min_edge
+
+    portrait = h >= w
+    long_side, short_side = (h, w) if portrait else (w, h)
+
+    long_px = min_edge
+    short_px = _round_to(short_side * long_px / float(long_side), multiple)
+    while short_px < min_short and long_px + multiple <= max_edge:
+        long_px += multiple
+        short_px = _round_to(short_side * long_px / float(long_side), multiple)
+
+    long_px = max(multiple, min(max_edge, long_px))
+    short_px = max(multiple, min(max_edge, short_px))
+    return (short_px, long_px) if portrait else (long_px, short_px)
+
+
+def pure_base64(data) -> str:
+    """data URL 이 붙어 있으면 떼고, Forge 가 받는 '헤더 없는 순수 base64' 만 돌려줍니다."""
+    s = str(data or "").strip()
+    if s.startswith("data:"):
+        comma = s.find(",")
+        s = s[comma + 1:] if comma >= 0 else ""
+    return s.strip()
 
 
 # ---------------------------------------------------------------------------
@@ -251,15 +312,15 @@ def build_reactor_args(source_b64: str, restore_face: str = "None",
 # 생성 요청
 # ---------------------------------------------------------------------------
 
-def build_payload(english: str, model_type: str, *, checkpoint: str | None = None,
-                  negative: str | None = None, steps: int | None = None,
-                  width: int | None = None, height: int | None = None,
-                  seed: int = -1, sampler: str | None = None,
-                  scheduler: str | None = None, cfg: float | None = None,
-                  distilled_cfg: float | None = None,
-                  reactor_args: list | None = None,
-                  script_name: str | None = None) -> dict:
-    """Forge /sdapi/v1/txt2img 가 받는 요청 본문을 만듭니다."""
+def _common_payload(english: str, model_type: str, *, checkpoint: str | None = None,
+                    negative: str | None = None, steps: int | None = None,
+                    width: int | None = None, height: int | None = None,
+                    seed: int = -1, sampler: str | None = None,
+                    scheduler: str | None = None, cfg: float | None = None,
+                    distilled_cfg: float | None = None,
+                    reactor_args: list | None = None,
+                    script_name: str | None = None) -> dict:
+    """txt2img / img2img 가 함께 쓰는 본문(프롬프트·샘플러·모델·ReActor)."""
     preset = PRESETS[model_type]
     payload = {
         "prompt": english,
@@ -296,9 +357,60 @@ def build_payload(english: str, model_type: str, *, checkpoint: str | None = Non
     return payload
 
 
-def txt2img(api_url: str, payload: dict, timeout: int = 900) -> dict:
-    """txt2img 를 호출하고 응답 JSON 을 돌려줍니다."""
-    url = "%s/sdapi/v1/txt2img" % api_url.rstrip("/")
+def build_payload(english: str, model_type: str, *, checkpoint: str | None = None,
+                  negative: str | None = None, steps: int | None = None,
+                  width: int | None = None, height: int | None = None,
+                  seed: int = -1, sampler: str | None = None,
+                  scheduler: str | None = None, cfg: float | None = None,
+                  distilled_cfg: float | None = None,
+                  reactor_args: list | None = None,
+                  script_name: str | None = None) -> dict:
+    """Forge /sdapi/v1/txt2img 가 받는 요청 본문을 만듭니다."""
+    return _common_payload(
+        english, model_type, checkpoint=checkpoint, negative=negative, steps=steps,
+        width=width, height=height, seed=seed, sampler=sampler, scheduler=scheduler,
+        cfg=cfg, distilled_cfg=distilled_cfg, reactor_args=reactor_args,
+        script_name=script_name)
+
+
+def build_img2img_payload(english: str, model_type: str, init_image,
+                          denoising_strength: float = DEFAULT_DENOISING_STRENGTH, *,
+                          checkpoint: str | None = None,
+                          negative: str | None = None, steps: int | None = None,
+                          width: int | None = None, height: int | None = None,
+                          seed: int = -1, sampler: str | None = None,
+                          scheduler: str | None = None, cfg: float | None = None,
+                          distilled_cfg: float | None = None,
+                          reactor_args: list | None = None,
+                          script_name: str | None = None,
+                          resize_mode: int = 0) -> dict:
+    """Forge /sdapi/v1/img2img 가 받는 요청 본문을 만듭니다.
+
+    txt2img 와 다른 점은 세 가지입니다.
+      - init_images: [밑그림의 순수 base64]  (data URL 헤더가 붙어 있으면 떼어 냅니다)
+      - denoising_strength: 변형 강도(0.05~0.95). 낮으면 원본에 가깝고, 높으면 크게 변합니다.
+      - resize_mode: 0(그냥 리사이즈) — 비율을 맞춰 보내므로 잘라내지 않습니다.
+    SDXL 에는 distilled_cfg_scale 을 보내지 않습니다(_common_payload 가 처리).
+    """
+    init_b64 = pure_base64(init_image)
+    if not init_b64:
+        raise ForgeError("img2img 에 쓸 밑그림 이미지(base64)가 비어 있습니다.")
+
+    payload = _common_payload(
+        english, model_type, checkpoint=checkpoint, negative=negative, steps=steps,
+        width=width, height=height, seed=seed, sampler=sampler, scheduler=scheduler,
+        cfg=cfg, distilled_cfg=distilled_cfg, reactor_args=reactor_args,
+        script_name=script_name)
+    payload["init_images"] = [init_b64]
+    payload["denoising_strength"] = float(denoising_strength)
+    payload["resize_mode"] = int(resize_mode)
+    payload["include_init_images"] = False      # 응답에 밑그림을 다시 담아 보내지 않게
+    return payload
+
+
+def _post_generate(api_url: str, payload: dict, timeout: int, path: str, what: str) -> dict:
+    """txt2img / img2img 공통 호출·오류 처리."""
+    url = "%s%s" % (api_url.rstrip("/"), path)
     try:
         response = requests.post(url, json=payload, timeout=timeout)
     except requests.exceptions.ReadTimeout as exc:
@@ -317,7 +429,8 @@ def txt2img(api_url: str, payload: dict, timeout: int = 900) -> dict:
             "  서버 응답: %s" % _short(response.text, 800)
         )
     if response.status_code != 200:
-        raise ForgeError("생성 실패 HTTP %s: %s" % (response.status_code, _short(response.text)))
+        raise ForgeError("%s 실패 HTTP %s: %s"
+                         % (what, response.status_code, _short(response.text)))
 
     try:
         data = response.json()
@@ -327,6 +440,16 @@ def txt2img(api_url: str, payload: dict, timeout: int = 900) -> dict:
     if not data.get("images"):
         raise ForgeError("Forge가 이미지를 돌려주지 않았습니다(images 비어 있음).")
     return data
+
+
+def txt2img(api_url: str, payload: dict, timeout: int = 900) -> dict:
+    """txt2img 를 호출하고 응답 JSON 을 돌려줍니다."""
+    return _post_generate(api_url, payload, timeout, "/sdapi/v1/txt2img", "생성")
+
+
+def img2img(api_url: str, payload: dict, timeout: int = 900) -> dict:
+    """img2img 를 호출하고 응답 JSON 을 돌려줍니다."""
+    return _post_generate(api_url, payload, timeout, "/sdapi/v1/img2img", "img2img 생성")
 
 
 def parse_info(data: dict) -> dict:

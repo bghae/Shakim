@@ -1221,6 +1221,111 @@ def resolve_ref_image(ref):
     return None
 
 
+def gallery_image_path(image):
+    """갤러리 줄의 image 값('api/image/<name>' 또는 'assets/<name>')을 실제 파일 경로로 바꿉니다."""
+    if not image or not isinstance(image, str):
+        return None
+    value = image.strip().split("?")[0]
+    name = os.path.basename(value)
+    if not name or not IMG_NAME_RE.match(name):
+        return None
+    folder = ASSETS_DIR if value.startswith("assets/") else FILES_DIR
+    path = os.path.join(folder, name)
+    return path if os.path.isfile(path) else None
+
+
+def image_pixel_size(raw):
+    """이미지 바이트에서 (가로, 세로) 를 읽습니다. Pillow 가 없거나 못 읽으면 None."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            width, height = im.size
+        return (int(width), int(height))
+    except Exception:
+        return None
+
+
+def resolve_source_image(source, body=None):
+    """img2img 밑그림을 (이미지 바이트, 화면·기록에 남길 이름) 으로 읽습니다.
+
+    받는 방식(화면이 보내는 `source`):
+      {kind:'upload', data_url:'data:image/png;base64,...', name:'내사진.png'}
+      {kind:'gallery', id:'g_xxx'}          → 갤러리 사진(data/files 또는 assets)
+      {kind:'ref',     id:'portrait'}       → 참조 이미지(기본 assets 또는 사용자가 올린 것)
+      {kind:'file',    url:'api/image/x.png'}  → 이미지 이름을 직접 준 경우
+    `source` 가 없고 body 에 image_b64 가 있으면 업로드로 취급합니다.
+    """
+    body = body or {}
+    if not isinstance(source, dict):
+        source = {}
+    kind = str(source.get("kind") or "").strip().lower()
+    label = str(source.get("label") or source.get("name") or "").strip()[:60]
+
+    if not kind and (source.get("data_url") or body.get("image_b64")):
+        kind = "upload"
+
+    raw = None
+    if kind == "upload":
+        raw = decode_data_url(source.get("data_url") or body.get("image_b64"))
+        label = label or "올린 밑그림"
+        if not raw:
+            return None, ""
+        return raw, label
+
+    path = None
+    if kind == "gallery":
+        gid = str(source.get("id") or "").strip()
+        if gid:
+            conn = db()
+            try:
+                row = conn.execute("SELECT title, image FROM gallery WHERE id=?", (gid,)).fetchone()
+            finally:
+                conn.close()
+            if row:
+                path = gallery_image_path(row["image"])
+                label = label or str(row["title"] or "").strip()[:60]
+    elif kind == "ref":
+        rid = str(source.get("id") or "").strip()
+        if rid and rid != "none":
+            builtin = next((b for b in BUILTIN_REFS if b["id"] == rid), None)
+            if builtin:
+                url = builtin.get("url") or ""
+                if url.startswith("assets/"):
+                    path = os.path.join(ASSETS_DIR, os.path.basename(url))
+                    if not os.path.isfile(path):
+                        path = None
+                label = label or builtin.get("label") or ""
+            else:
+                conn = db()
+                try:
+                    row = conn.execute("SELECT label, file FROM refs WHERE id=?", (rid,)).fetchone()
+                finally:
+                    conn.close()
+                if row:
+                    name = os.path.basename(str(row["file"] or ""))
+                    if name and IMG_NAME_RE.match(name):
+                        path = os.path.join(FILES_DIR, name)
+                        if not os.path.isfile(path):
+                            path = None
+                    label = label or str(row["label"] or "")
+    elif kind == "file":
+        path = gallery_image_path(source.get("url") or source.get("file"))
+
+    if not path:
+        return None, ""
+    try:
+        if os.path.getsize(path) > MAX_UPLOAD_BYTES:
+            return None, ""
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None, ""
+    return raw, label
+
+
 def _clamp_int(value, default, lo, hi):
     try:
         n = int(value)
@@ -1240,6 +1345,38 @@ def _clamp_float(value, default, lo, hi, digits=2):
 
 
 GENERATION_COUNT_MAX = 8
+
+
+def _clamp_strength(value, default=forge_client.DEFAULT_DENOISING_STRENGTH):
+    """변형 강도(denoising strength)를 0.05 단위로 맞춰 0.05~0.95 안에 둡니다."""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return default
+    if n != n:                       # NaN
+        return default
+    lo, hi, step = forge_client.STRENGTH_MIN, forge_client.STRENGTH_MAX, forge_client.STRENGTH_STEP
+    steps = int(round(max(lo, min(hi, n)) / step))
+    return round(max(lo, min(hi, steps * step)), 2)
+
+
+def _img2img_settings(body):
+    """img2img 요청 설정. 모델·번역기·ReActor·엔진 값은 스튜디오와 같은 규칙을 씁니다."""
+    settings = _generation_settings(body)
+
+    size = str(body.get("size") or "").strip().lower()
+    size_auto = (size == "auto") or bool(body.get("auto_size"))
+    if size and size != "auto" and "x" in size and not size_auto:
+        w_txt, _, h_txt = size.partition("x")
+        width = _clamp_int(w_txt, settings["width"], 256, 2048)
+        height = _clamp_int(h_txt, settings["height"], 256, 2048)
+        settings["width"] = width - (width % 8)
+        settings["height"] = height - (height % 8)
+
+    settings["size_auto"] = size_auto
+    settings["denoising_strength"] = _clamp_strength(
+        body.get("denoising_strength", body.get("strength")))
+    return settings
 
 
 def _generation_settings(body):
@@ -1428,6 +1565,75 @@ def _generation_job(job):
         _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
 
 
+def _run_one_img2img(job, prep, index, total):
+    """img2img 한 장을 만들고 (영문 프롬프트, 기록용 메모, 이미지 경로) 를 돌려줍니다."""
+    seed = job.get("seed", -1)
+    if seed is not None and seed >= 0:
+        seed = seed + index          # 여러 장이면 시드를 1씩 올려 서로 다른 장을 만듭니다
+    else:
+        seed = -1                    # -1 = 매번 랜덤
+
+    payload = forge_client.build_img2img_payload(
+        prep["english"], job["model_type"], job["init_b64"], job["denoising_strength"],
+        checkpoint=prep["checkpoint"], seed=seed, negative=job.get("negative"),
+        steps=job.get("steps"), width=job.get("width"), height=job.get("height"),
+        cfg=job.get("cfg_scale"), distilled_cfg=job.get("distilled_cfg_scale"),
+        reactor_args=prep["reactor_args"], script_name=prep["script_name"])
+    data = forge_client.img2img(prep["api_url"], payload, GENERATION_TIMEOUT)
+
+    images = data.get("images") or []
+    if not images:
+        raise RuntimeError("Forge가 이미지를 돌려주지 않았습니다(images 비어 있음).")
+    raw = base64.b64decode(str(images[0]).split(",", 1)[-1])
+    name = store_image(raw, "g")
+    if not name:
+        raise RuntimeError("생성된 이미지를 저장하지 못했습니다.")
+
+    info = forge_client.parse_info(data)
+    memo_bits = ["img2img (강도 %.2f)" % job["denoising_strength"],
+                 "Flux.1" if job["model_type"] == "flux" else "SDXL",
+                 prep["provider_note"]]
+    if job.get("size_auto"):
+        memo_bits.append("밑그림 비율 자동")
+    memo_bits.append("%dx%d · %d steps" % (job["width"], job["height"], job["steps"]))
+    seed_used = info.get("seed")
+    if seed_used is None:
+        seed_used = seed
+    if seed_used is not None and seed_used != -1:
+        memo_bits.append("seed %s" % seed_used)
+    memo_bits.append("ReActor %s" % prep["reactor_label"])
+    if total > 1:
+        memo_bits.append("%d/%d" % (index + 1, total))
+    return prep["english"], " · ".join(memo_bits)[:500], "api/image/" + name
+
+
+def _img2img_job(job):
+    """img2img 백그라운드 스레드 본체. 번역·Forge 확인은 한 번만, 장수만큼 순서대로 만듭니다."""
+    gids = job.get("gids") or [job["gid"]]
+    try:
+        prep = _prepare_job(job)
+    except (ForgeError, TranslateError) as exc:
+        for gid in gids:
+            _set_gallery(gid, status="error", memo=str(exc)[:500])
+        return
+    except Exception as exc:      # noqa: BLE001 — 어떤 오류든 카드에 이유를 남긴다
+        for gid in gids:
+            _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
+        return
+
+    total = len(gids)
+    for i, gid in enumerate(gids):
+        try:
+            english, memo, image = _run_one_img2img(job, prep, i, total)
+        except (ForgeError, TranslateError) as exc:
+            _set_gallery(gid, status="error", memo=str(exc)[:500])
+            continue
+        except Exception as exc:      # noqa: BLE001
+            _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
+            continue
+        _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
+
+
 def reap_stale_jobs():
     """앱이 꺼진 사이 끝나지 못한 생성 줄을 'error' 로 정리합니다."""
     cutoff = (datetime.now(KST) - timedelta(minutes=STALE_JOB_MINUTES)).isoformat(timespec="seconds")
@@ -1547,6 +1753,104 @@ def api_generate():
     threading.Thread(target=_generation_job, args=(job,),
                      name="gen-%s" % gids[0], daemon=True).start()
     return jsonify(ok=True, item=items[0], items=items, settings=settings)
+
+
+@app.post("/api/img2img")
+def api_img2img_create():
+    """img2img 생성 요청. /api/generate 와 같이 갤러리에 'generating' 줄을 만들고 바로 응답합니다.
+
+    밑그림(source)은 업로드(base64)든, 갤러리 사진이든, 참조 이미지든 받습니다.
+    2장 이상이면 번역·Forge 확인은 한 번만 하고 백그라운드에서 순차로 만듭니다.
+    """
+    body = request.get_json(silent=True) or {}
+    settings = _img2img_settings(body)
+
+    prompt = (body.get("prompt") or "").strip()[:4000]
+    if not prompt:
+        return jsonify(ok=False, error="prompt_required",
+                       message="프롬프트를 먼저 적어 주세요. 밑그림에서 바꾸고 싶은 것을 설명하면 됩니다."), 400
+
+    source = body.get("source") if isinstance(body.get("source"), dict) else {}
+    raw, source_label = resolve_source_image(source, body)
+    if not raw:
+        return jsonify(
+            ok=False, error="source_required",
+            message="밑그림 이미지를 찾지 못했습니다. 새 이미지를 올리거나 참조 이미지에서 골라 주세요."), 400
+
+    width, height = settings["width"], settings["height"]
+    source_dims = image_pixel_size(raw)
+    size_auto = bool(settings["size_auto"] and source_dims)
+    if size_auto:
+        width, height = forge_client.auto_img2img_size(source_dims[0], source_dims[1])
+    # 밑그림 크기를 못 읽으면 모델 기본 해상도 그대로 둡니다.
+    settings["width"], settings["height"], settings["size_auto"] = width, height, size_auto
+
+    ref = body.get("ref") if isinstance(body.get("ref"), dict) else None
+    client_id = (body.get("client_id") or "")[:64]
+    count = settings["count"]
+    strength = settings["denoising_strength"]
+
+    title = (body.get("title") or "").strip()[:80]
+    if not title:
+        title = ("img2img · " + prompt)[:40] if prompt else "img2img 변형"
+
+    memo = "img2img (강도 %.2f) · %s · %s · ReActor %s" % (
+        strength,
+        "Flux.1" if settings["model_type"] == "flux" else "SDXL",
+        "번역 없이" if settings["translator"] == "none" else settings["translator"].upper(),
+        "적용 안 함" if settings["restore_face"] == "off" else settings["restore_face"])
+    if source_label:
+        memo += " · 밑그림 %s" % source_label
+    if count > 1:
+        memo += " · %d장 중 1" % count
+
+    conn = db()
+    try:
+        gids = []
+        items = []
+        base_dt = datetime.now(KST)
+        for i in range(count):
+            gid = "g_" + uuid.uuid4().hex[:12]
+            row_title = title if count == 1 else "%s (%d/%d)" % (title, i + 1, count)
+            stamp = (base_dt - timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%S+09:00")
+            conn.execute(
+                "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
+                "options,prompt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (gid, client_id, row_title, memo, "generating", 0, None,
+                 json.dumps(ref, ensure_ascii=False) if ref else None,
+                 json.dumps({}, ensure_ascii=False), prompt, stamp, stamp))
+            gids.append(gid)
+            items.append(gallery_json(conn.execute(
+                "SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()))
+        conn.commit()
+    finally:
+        conn.close()
+
+    job = {
+        "gid": gids[0],
+        "gids": gids,
+        "prompt": prompt,
+        "ref": ref,
+        "init_b64": base64.b64encode(raw).decode("ascii"),
+        "denoising_strength": strength,
+        "size_auto": size_auto,
+        "model_type": settings["model_type"],
+        "translator": settings["translator"],
+        "restore_face": settings["restore_face"],
+        "seed": settings["seed"],
+        "width": width,
+        "height": height,
+        "steps": settings["steps"],
+        "cfg_scale": settings["cfg_scale"],
+        "distilled_cfg_scale": settings["distilled_cfg_scale"],
+        "negative": settings["negative"],
+    }
+    threading.Thread(target=_img2img_job, args=(job,),
+                     name="i2i-%s" % gids[0], daemon=True).start()
+    return jsonify(ok=True, item=items[0], items=items, settings=settings,
+                   source={"label": source_label,
+                           "width": source_dims[0] if source_dims else None,
+                           "height": source_dims[1] if source_dims else None})
 
 
 @app.get("/api/health")

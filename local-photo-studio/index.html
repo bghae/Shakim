@@ -62,6 +62,12 @@
   .tbadge{ font-family:var(--cond); font-size:11px; letter-spacing:.06em; padding:1px 6px;
     border-radius:999px; background:var(--paper-2); color:var(--muted); }
   .tab.on .tbadge{ background:var(--gold-soft); color:var(--gold); }
+  /* 탭이 4개(스튜디오·img2img·프리셋·갤러리)라 좁은 폭에서는 글자·여백을 줄여 한 줄에 담습니다. */
+  @media (max-width:560px){
+    .tabs{ gap:2px; }
+    .tab{ font-size:12.5px; padding:10px 3px; gap:4px; }
+    .tbadge{ font-size:10px; padding:0 5px; }
+  }
 
   [hidden]{ display:none !important; }
   .view[hidden]{ display:none; }
@@ -306,6 +312,39 @@
   .confirm{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12px;
     color:var(--block); background:var(--block-soft); border-radius:9px; padding:7px 9px; width:100%; }
 
+  /* ── img2img ── */
+  .i2i-src{ display:grid; gap:9px; }
+  .i2i-prev{ position:relative; border:1px solid var(--line); border-radius:12px;
+    background:var(--film); overflow:hidden; display:flex; align-items:center;
+    justify-content:center; min-height:190px; }
+  .i2i-prev img{ max-width:100%; max-height:340px; object-fit:contain; display:block; }
+  .i2i-prev.empty{ background:var(--paper-2); border-style:dashed; color:var(--muted);
+    font-size:12px; line-height:1.6; text-align:center; padding:20px 14px; }
+  .i2i-meta{ display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+    font-size:11.5px; color:var(--muted); min-height:16px; }
+  .i2i-meta b{ color:var(--ink); font-weight:600; }
+  .i2i-srcgrid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(74px, 1fr)); gap:7px; }
+  .i2i-thumb{ border:1px solid var(--line); background:var(--paper); border-radius:10px;
+    padding:0; overflow:hidden; cursor:pointer; display:flex; flex-direction:column; min-width:0; }
+  .i2i-thumb img{ width:100%; height:74px; object-fit:cover; display:block; background:var(--film); }
+  .i2i-thumb span{ font-size:10px; padding:4px 3px; text-align:center; color:var(--muted);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-top:1px solid var(--line-soft); }
+  .i2i-thumb.on{ border-color:var(--gold); box-shadow:0 0 0 2px var(--gold-soft); }
+  .i2i-thumb.on span{ color:var(--ink); font-weight:600; }
+  .i2i-range{ display:flex; align-items:center; gap:10px; }
+  .i2i-range input[type=range]{ flex:1; min-width:0; accent-color:var(--gold); height:22px; }
+  .i2i-val{ font-family:var(--cond); font-size:17px; font-weight:600; color:var(--gold);
+    min-width:46px; text-align:right; letter-spacing:.02em; }
+  .i2i-quick{ display:flex; gap:6px; flex-wrap:wrap; margin-top:9px; }
+  .i2i-quick .btn{ flex:1 1 30%; justify-content:center; font-size:12px; padding:7px 8px; }
+  .i2i-quick .btn.on{ background:var(--gold); border-color:var(--gold); color:var(--on-gold); }
+  .i2i-prompt{ width:100%; min-height:112px; resize:vertical; border:1px solid var(--line-soft);
+    background:var(--bg); border-radius:11px; padding:10px 11px; font-size:13.5px; line-height:1.65; }
+  .i2i-prompt:focus{ outline:2px solid var(--gold-soft); border-color:var(--gold); }
+  .i2i-note{ margin:8px 1px 0; font-size:11px; color:var(--muted); line-height:1.5; }
+  .i2i-note b{ color:var(--ink); font-weight:600; }
+  .i2i-srcgrid .i2i-note{ grid-column:1 / -1; }
+
   /* bottom bar */
   .bar{ position:fixed; left:0; right:0; bottom:0; z-index:30; display:flex; gap:9px;
     align-items:center; padding:10px 14px calc(10px + env(safe-area-inset-bottom));
@@ -367,11 +406,13 @@
   .geng summary{ font-size:11px; color:var(--accent); cursor:pointer; user-select:none; font-weight:600; }
   .geng p{ margin:4px 0 0; font-size:11px; line-height:1.45; color:var(--ink-soft); word-break:break-word;
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-  .lb-meta{ display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px;
-    color:rgba(255,255,255,.55); }
-  .lb-acts{ display:flex; gap:6px; }
+  .lb-meta{ display:flex; align-items:center; justify-content:space-between; gap:8px;
+    flex-wrap:wrap; font-size:11px; color:rgba(255,255,255,.55); }
+  .lb-acts{ display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; margin-left:auto; }
   .lb-acts .btn{ padding:5px 9px; font-size:11.5px; border-radius:8px; background:rgba(255,255,255,.15);
     color:#F6EFE2; border-color:rgba(255,255,255,.25); }
+  .lb-acts .btn.gold{ background:var(--gold); border-color:var(--gold); color:var(--on-gold);
+    font-weight:700; }
 
   .toast{ position:fixed; left:50%; bottom:calc(88px + env(safe-area-inset-bottom));
     transform:translate(-50%,16px); background:var(--ink); color:var(--bg); padding:9px 15px;
@@ -392,6 +433,7 @@
 
   <nav class="tabs" role="tablist" aria-label="화면">
     <button class="tab on" data-tab="studio" role="tab" aria-selected="true">스튜디오</button>
+    <button class="tab" data-tab="img2img" role="tab" aria-selected="false">img2img</button>
     <button class="tab" data-tab="presets" role="tab" aria-selected="false">프리셋</button>
     <button class="tab" data-tab="gallery" role="tab" aria-selected="false">갤러리 <span class="tbadge" id="gcount">0</span></button>
   </nav>
@@ -521,6 +563,151 @@
       </div>
     </section>
 
+    <!-- ── img2img ── -->
+    <section class="view" id="view-img2img" hidden>
+      <div class="studio">
+        <div class="col-main">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="lab">Base Image</span>
+              <span class="hint">밑그림</span>
+            </div>
+            <div class="i2i-src">
+              <div class="i2i-prev empty" id="i2iPreview">밑그림을 고르면 여기에 보여요.</div>
+              <div class="i2i-meta" id="i2iSrcMeta"></div>
+              <div class="actions" style="margin:0">
+                <button class="btn btn-sm btn-gold" id="i2iUpload" type="button">＋ 새 이미지 올리기</button>
+                <button class="btn btn-sm" id="i2iClearSrc" type="button">선택 해제</button>
+              </div>
+              <span class="fieldlabel">참조 이미지(Reference)에서 고르기</span>
+              <div class="i2i-srcgrid" id="i2iRefGrid"></div>
+              <p class="i2i-note">갤러리 사진은 갤러리에서 사진을 눌러 <b>img2img로 보내기</b> 로도 보낼 수 있어요.
+                그때는 그 사진의 프롬프트가 아래에 함께 채워집니다.</p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="lab">Denoising</span>
+              <span class="hint">변형 강도</span>
+            </div>
+            <div class="i2i-range">
+              <input type="range" id="i2iStrength" min="0.05" max="0.95" step="0.05" value="0.5"
+                     aria-label="변형 강도(denoising strength)">
+              <span class="i2i-val" id="i2iStrengthVal">0.50</span>
+            </div>
+            <div class="i2i-quick" id="i2iQuick">
+              <button class="btn" type="button" data-strength="0.35">디테일 보정 (0.35)</button>
+              <button class="btn" type="button" data-strength="0.55">부분 변형 (0.55)</button>
+              <button class="btn" type="button" data-strength="0.75">크게 변주 (0.75)</button>
+            </div>
+            <p class="i2i-note">낮으면 밑그림에 가깝게(질감·디테일 보정), 높으면 구도와 색이 크게 바뀝니다.</p>
+          </div>
+
+          <div class="brief">
+            <div class="panel-head">
+              <span class="lab">Request Brief</span>
+              <span class="hint" id="i2iBriefHint">밑그림에서 바꿀 것을 적어 주세요.</span>
+            </div>
+            <textarea class="i2i-prompt" id="i2iPrompt" rows="5"
+              placeholder="예: 같은 구도에서 아침 햇살 대신 노을 조명, 배경을 호텔 테라스로 바꿔 줘."></textarea>
+            <div class="brief-foot">
+              <span class="hint">태그 나열보다 문장으로 적으면 번역이 더 잘 맞아요.</span>
+              <div class="prompt-tools">
+                <button class="link" id="i2iPaste" type="button">붙여넣기</button>
+                <button class="link" id="i2iPromptClear" type="button">내용 삭제</button>
+              </div>
+            </div>
+            <p class="fine">하단의 <b>img2img 생성 요청</b>을 누르면 밑그림을 그대로 두고 고른 강도만큼 다시 그립니다.
+              결과는 갤러리에 함께 쌓이고, 카드를 누르면 크게 보기·다운로드할 수 있어요.</p>
+          </div>
+        </div>
+
+        <div class="side">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="lab">Generate</span>
+              <span class="hint">img2img · Forge</span>
+            </div>
+            <div class="gset">
+              <label class="gfield">
+                <span>생성 모델</span>
+                <select id="i2iModel">
+                  <option value="sdxl">SDXL · RealVisXL (빠름·실사)</option>
+                  <option value="flux">Flux.1 (문장 이해·느림)</option>
+                </select>
+              </label>
+              <label class="gfield">
+                <span>번역</span>
+                <select id="i2iTranslator">
+                  <option value="nim">NIM (z-ai/glm-5.3-flash)</option>
+                  <option value="none">번역 없이 (영문 그대로)</option>
+                </select>
+              </label>
+              <label class="gfield">
+                <span>ReActor 얼굴 교체</span>
+                <select id="i2iRestore">
+                  <option value="None">적용 · None (더 닮게)</option>
+                  <option value="CodeFormer">적용 · CodeFormer (매끈하게)</option>
+                  <option value="off">적용 안 함</option>
+                </select>
+              </label>
+              <label class="gfield">
+                <span>ReActor 얼굴 참조 이미지</span>
+                <select id="i2iFaceRef"></select>
+              </label>
+            </div>
+            <details class="gmore" id="i2iMore">
+              <summary>엔진 세부 설정<span class="gsum" id="i2iSum">1024×1024 · CFG 6 · 28 steps</span></summary>
+              <div class="gset">
+                <label class="gfield">
+                  <span>해상도 · 비율</span>
+                  <select id="i2iSize">
+                    <option value="auto">밑그림 비율 자동 맞춤 (권장)</option>
+                    <option value="832x1216">세로 화보 832 × 1216</option>
+                    <option value="896x1152">세로 896 × 1152</option>
+                    <option value="768x1344">세로 길게 768 × 1344</option>
+                    <option value="1024x1024">정사각 1024 × 1024</option>
+                    <option value="1216x832">가로 1216 × 832</option>
+                    <option value="1152x896">가로 1152 × 896</option>
+                  </select>
+                </label>
+                <div class="grow2">
+                  <label class="gfield">
+                    <span>CFG Scale</span>
+                    <input type="number" id="i2iCfg" min="0" max="30" step="0.5" inputmode="decimal">
+                  </label>
+                  <label class="gfield">
+                    <span>Steps</span>
+                    <input type="number" id="i2iSteps" min="1" max="150" step="1" inputmode="numeric">
+                  </label>
+                </div>
+                <div class="grow2">
+                  <label class="gfield" id="i2iDistilledWrap">
+                    <span>Distilled CFG (Flux 전용)</span>
+                    <input type="number" id="i2iDistilled" min="0" max="30" step="0.5" inputmode="decimal">
+                  </label>
+                  <label class="gfield">
+                    <span>Seed (-1 = 랜덤)</span>
+                    <input type="number" id="i2iSeed" step="1" inputmode="numeric">
+                  </label>
+                </div>
+                <label class="gfield">
+                  <span>Negative Prompt</span>
+                  <textarea id="i2iNegative" rows="2" placeholder="비우면 네거티브 없이 생성합니다"></textarea>
+                </label>
+                <div class="gmore-foot">
+                  <button class="btn btn-sm" id="i2iModelDefaults" type="button">모델 기본값</button>
+                  <span class="hint" id="i2iModelHint">SDXL 기준</span>
+                </div>
+              </div>
+            </details>
+            <div class="gstatus" id="i2iForgeStatus" title="눌러서 다시 확인">Forge 상태 확인 중…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ── 프리셋 ── -->
     <section class="view" id="view-presets" hidden>
       <div class="actions">
@@ -579,6 +766,7 @@
     <div class="lb-meta">
       <span id="lbMeta"></span>
       <div class="lb-acts">
+        <button class="btn btn-sm gold" id="lbToI2i" type="button">img2img로 보내기</button>
         <button class="btn btn-sm" id="lbShare" type="button">다운로드</button>
         <button class="btn btn-sm" id="lbCopy" type="button">프롬프트 복사</button>
         <button class="btn btn-sm" id="lbRemix" type="button">설정 불러오기</button>
@@ -610,6 +798,7 @@
   </div>
 </div>
 <input id="fileAdd" type="file" accept="image/*" hidden>
+<input id="fileI2i" type="file" accept="image/*" hidden>
 
 <script>
 (function(){
@@ -633,6 +822,13 @@
   var genCfg = { model:'sdxl', translator:'nim', restore:'None',   // 생성 설정(로컬에 저장)
                  width:1024, height:1024, cfg:6.0, steps:28, distilled:null,
                  seed:-1, negative:NEG_SDXL, count:1 };
+  // img2img 탭 설정(스튜디오와 따로 저장합니다).
+  //   source: 밑그림. {kind:'upload', dataUrl, label, w, h} | {kind:'ref', id, label, url}
+  //                          | {kind:'gallery', id, label, url}
+  var i2i = { model:'sdxl', translator:'nim', restore:'None', faceRef:'portrait',
+              size:'auto', width:1024, height:1024, cfg:6.0, steps:28, distilled:null,
+              seed:-1, negative:NEG_SDXL, strength:0.5, count:1, prompt:'', source:null };
+  var I2I_LOAD_LIMIT = 24 * 1024 * 1024;   // 올릴 수 있는 밑그림 원본 크기(서버 상한과 같게)
   var manualText = null;   // 사용자가 직접 고친 프롬프트 (null이면 옵션에서 자동 조립)
   var editKey = null;      // 칩 편집 중인 카테고리
   var editingChip = null;  // { key, id }
@@ -673,7 +869,7 @@
   function loadLocal(){
     try{
       var savedTab = sessionStorage.getItem('studio_active_tab');
-      if (savedTab && ['studio', 'presets', 'gallery'].indexOf(savedTab) >= 0){
+      if (savedTab && ['studio', 'img2img', 'presets', 'gallery'].indexOf(savedTab) >= 0){
         tab = savedTab;
       }
     }catch(e){}
@@ -723,6 +919,12 @@
 
     if (!D.refs.some(function(r){ return r.id === refId; })){
       refId = D.refs.some(function(r){ return r.id === 'portrait'; }) ? 'portrait' : (D.refs[0] ? D.refs[0].id : 'none');
+    }
+    // img2img 탭이 기억한 밑그림·얼굴 참조가 사라졌으면 정리합니다.
+    if (!D.refs.some(function(r){ return r.id === i2i.faceRef; })) i2i.faceRef = 'none';
+    if (i2i.source && i2i.source.kind === 'ref'
+        && !D.refs.some(function(r){ return r.id === i2i.source.id; })){
+      i2i.source = null;
     }
     if (!sel.subject || !sel.subject.length){
       var sg = D.groups.filter(function(g){ return g.key === 'subject'; })[0];
@@ -1220,6 +1422,7 @@
   }
 
   function renderBar(){
+    if (tab === 'img2img'){ renderI2iBar(); return; }
     var n = selCount();
     $('#barSum').textContent = n
       ? (n + '개 옵션 · ' + refLabel() + (genCfg.count > 1 ? (' · ' + genCfg.count + '장') : ''))
@@ -1243,8 +1446,17 @@
     toast('입력 내용을 지웠어요.');
   }
 
-  function insertClipboardText(text){
-    var ta = $('#promptArea');
+  function focusForManualPaste(message, target){
+    var ta = target || $('#promptArea');
+    if (ta){
+      ta.focus();
+      try{ ta.setSelectionRange(ta.value.length, ta.value.length); }catch(e){}
+    }
+    toast(message || '입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.');
+  }
+
+  // 입력창(스튜디오 프롬프트·img2img 프롬프트) 어디에나 쓸 수 있는 붙여넣기 도구.
+  function insertTextInto(ta, text, afterSet){
     if (!ta) return;
     var val = ta.value || '';
     var start = val.length, end = val.length;
@@ -1253,38 +1465,35 @@
     }
     var glue = (start > 0 && !/\s$/.test(val.slice(0, start))) ? ' ' : '';
     var next = val.slice(0, start) + glue + text + val.slice(end);
-    setManualPrompt(next, true);
+    ta.value = next;
     try{
       var caret = start + glue.length + text.length;
       ta.setSelectionRange(caret, caret);
     }catch(e){}
+    ta.focus();
+    if (typeof afterSet === 'function') afterSet(next);
     toast('붙여넣었어요.');
   }
 
-  function focusPromptForManualPaste(message){
-    var ta = $('#promptArea');
-    if (ta){
-      ta.focus();
-      try{ ta.setSelectionRange(ta.value.length, ta.value.length); }catch(e){}
-    }
-    toast(message || '입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.');
-  }
-
-  function pastePrompt(){
+  function pasteInto(ta, afterSet){
     // HTTP(공유기 주소)에서는 브라우저가 클립보드 읽기를 막습니다. 그때는 안내만 하고 포커스를 준다.
     var canRead = (window.isSecureContext !== false) && navigator.clipboard
                   && typeof navigator.clipboard.readText === 'function';
     if (!canRead){
-      focusPromptForManualPaste('이 브라우저는 자동 붙여넣기를 막아 두었어요. 입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.');
+      focusForManualPaste('이 브라우저는 자동 붙여넣기를 막아 두었어요. 입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.', ta);
       return;
     }
     navigator.clipboard.readText().then(function(text){
       var t = String(text || '');
-      if (!t.trim()){ focusPromptForManualPaste('클립보드가 비어 있어요.'); return; }
-      insertClipboardText(t);
+      if (!t.trim()){ focusForManualPaste('클립보드가 비어 있어요.', ta); return; }
+      insertTextInto(ta, t, afterSet);
     }).catch(function(){
-      focusPromptForManualPaste('브라우저가 클립보드 읽기를 거절했어요. 입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.');
+      focusForManualPaste('브라우저가 클립보드 읽기를 거절했어요. 입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.', ta);
     });
+  }
+
+  function pastePrompt(){
+    pasteInto($('#promptArea'), function(v){ setManualPrompt(v, false); });
   }
 
   /* ══════════════ 렌더: 프리셋 ══════════════ */
@@ -1724,6 +1933,7 @@
     $('#lbShare').onclick = function(){
       downloadImage($('#lbImg'), g.image, (g.title || g.id || 'studio'));
     };
+    $('#lbToI2i').onclick = function(){ sendToI2i(g); };
     $('#lbRemix').onclick = function(){
       closeLightbox();
       applyOptions(g.options, g.ref, false);
@@ -2229,9 +2439,15 @@
     if (neg) neg.oninput = function(){ genCfg.negative = neg.value; saveGenCfg(); };
     var count = $('#optCount');
     if (count) count.onchange = function(){
-      genCfg.count = Math.round(clampNum(count.value, 1, 8, 1));
-      count.value = String(genCfg.count);
-      saveGenCfg(); updateGenSummary(); renderBar();
+      var n = Math.round(clampNum(count.value, 1, 8, 1));
+      count.value = String(n);
+      if (tab === 'img2img'){
+        i2i.count = n;
+        saveI2iCfg(); updateI2iSummary(); renderI2iBar();
+      } else {
+        genCfg.count = n;
+        saveGenCfg(); updateGenSummary(); renderBar();
+      }
     };
     var back = $('#btnModelDefaults');
     if (back) back.onclick = function(){
@@ -2277,6 +2493,512 @@
       });
   }
 
+  /* ══════════════ img2img ══════════════ */
+  function i2iStrengthText(){ return Number(i2i.strength).toFixed(2); }
+
+  function loadI2iCfg(){
+    try{
+      var s = JSON.parse(localStorage.getItem('studio_i2i_cfg') || 'null');
+      if (!s || typeof s !== 'object') return;
+      if (s.model === 'flux' || s.model === 'sdxl') i2i.model = s.model;
+      if (['nim','gemini','none'].indexOf(s.translator) >= 0){
+        i2i.translator = (s.translator === 'gemini') ? 'none' : s.translator;   // 이 탭은 NIM / 번역 없이
+      }
+      if (['None','CodeFormer','off'].indexOf(s.restore) >= 0) i2i.restore = s.restore;
+      if (typeof s.faceRef === 'string') i2i.faceRef = s.faceRef;
+      if (typeof s.size === 'string') i2i.size = s.size;
+      var d = modelDefaultsFor(i2i.model);
+      var w = Math.round(clampNum(s.width, 256, 2048, d.width));
+      var h = Math.round(clampNum(s.height, 256, 2048, d.height));
+      i2i.width = w - (w % 8);
+      i2i.height = h - (h % 8);
+      i2i.cfg = clampNum(s.cfg, 0, 30, d.cfg);
+      i2i.steps = Math.round(clampNum(s.steps, 1, 150, d.steps));
+      i2i.distilled = (i2i.model === 'flux') ? clampNum(s.distilled, 0, 30, d.distilled) : null;
+      if (typeof s.negative === 'string') i2i.negative = s.negative;
+      i2i.seed = Math.round(clampNum(s.seed, -1, 2147483647, -1));
+      i2i.count = Math.round(clampNum(s.count, 1, 8, 1));
+      i2i.strength = Math.round(clampNum(s.strength, 0.05, 0.95, 0.5) * 20) / 20;
+      if (typeof s.prompt === 'string') i2i.prompt = s.prompt;
+      // 올린 파일(dataUrl)은 너무 커서 저장하지 않습니다. 갤러리·참조 선택만 기억합니다.
+      if (s.source && typeof s.source === 'object' && s.source.kind && s.source.kind !== 'upload'){
+        i2i.source = s.source;
+      }
+    }catch(e){}
+  }
+
+  function saveI2iCfg(){
+    try{
+      var src = i2i.source;
+      localStorage.setItem('studio_i2i_cfg', JSON.stringify({
+        model: i2i.model, translator: i2i.translator, restore: i2i.restore,
+        faceRef: i2i.faceRef, size: i2i.size, width: i2i.width, height: i2i.height,
+        cfg: i2i.cfg, steps: i2i.steps, distilled: i2i.distilled, seed: i2i.seed,
+        negative: i2i.negative, strength: i2i.strength, count: i2i.count, prompt: i2i.prompt,
+        source: (src && src.kind !== 'upload')
+          ? { kind: src.kind, id: src.id, label: src.label, url: src.url || null, file: src.file || null }
+          : null
+      }));
+    }catch(e){}
+  }
+
+  function applyI2iToInputs(){
+    var m = $('#i2iModel'), tr = $('#i2iTranslator'), rs = $('#i2iRestore'),
+        sz = $('#i2iSize'), cfg = $('#i2iCfg'), st = $('#i2iSteps'), di = $('#i2iDistilled'),
+        sd = $('#i2iSeed'), ng = $('#i2iNegative'), sl = $('#i2iStrength');
+    if (m) m.value = i2i.model;
+    if (tr) tr.value = i2i.translator;
+    if (rs) rs.value = i2i.restore;
+    if (sz){
+      var has = Array.prototype.some.call(sz.options, function(o){ return o.value === i2i.size; });
+      if (!has) i2i.size = 'auto';
+      sz.value = i2i.size;
+    }
+    if (cfg) cfg.value = i2i.cfg;
+    if (st) st.value = i2i.steps;
+    if (di) di.value = (i2i.distilled === null || i2i.distilled === undefined) ? '' : i2i.distilled;
+    if (sd) sd.value = i2i.seed;
+    if (ng) ng.value = i2i.negative || '';
+    if (sl) sl.value = String(i2i.strength);
+    renderI2iFaceRefs();
+    updateI2iSummary();
+  }
+
+  function updateI2iSummary(){
+    var sizeText = (i2i.size === 'auto') ? '비율 자동' : (i2i.width + '×' + i2i.height);
+    var sum = $('#i2iSum');
+    if (sum){
+      sum.textContent = sizeText + ' · CFG ' + i2i.cfg + ' · ' + i2i.steps + ' steps'
+        + ' · 강도 ' + i2iStrengthText();
+    }
+    var hint = $('#i2iModelHint');
+    if (hint) hint.textContent = modelDefaultsFor(i2i.model).hint;
+    var dw = $('#i2iDistilledWrap');
+    if (dw) dw.style.opacity = (i2i.model === 'flux') ? '1' : '.45';
+    var val = $('#i2iStrengthVal');
+    if (val) val.textContent = i2iStrengthText();
+    $$('#i2iQuick .btn').forEach(function(b){
+      var on = Math.abs(Number(b.getAttribute('data-strength')) - i2i.strength) < 0.001;
+      b.classList.toggle('on', on);
+    });
+  }
+
+  function renderI2iFaceRefs(){
+    var box = $('#i2iFaceRef');
+    if (!box) return;
+    box.textContent = '';
+    var list = [{ id:'none', label:'참조 없음 (TEXT)' }]
+      .concat(D.refs.filter(function(r){ return r.id !== 'none'; }));
+    var hit = false;
+    list.forEach(function(r){
+      var o = document.createElement('option');
+      o.value = r.id;
+      o.textContent = r.label || r.id;
+      if (r.id === i2i.faceRef){ o.selected = true; hit = true; }
+      box.appendChild(o);
+    });
+    if (!hit){ i2i.faceRef = 'none'; box.value = 'none'; }
+  }
+
+  function renderI2iRefs(){
+    var host = $('#i2iRefGrid');
+    if (!host) return;
+    host.textContent = '';
+    var list = D.refs.filter(function(r){ return r.id !== 'none'; });
+    if (!list.length){
+      host.appendChild(el('p', 'i2i-note', '참조 이미지가 없어요. 스튜디오의 Reference에서 사진을 올리면 여기에 나타납니다.'));
+      return;
+    }
+    list.forEach(function(r){
+      var on = !!(i2i.source && i2i.source.kind === 'ref' && i2i.source.id === r.id);
+      var b = el('button', 'i2i-thumb' + (on ? ' on' : ''));
+      b.type = 'button';
+      b.title = (r.label || '사진') + ' 을(를) 밑그림으로';
+      var img = el('img');
+      img.src = r.url;
+      img.alt = r.label || '밑그림';
+      img.loading = 'lazy';
+      b.appendChild(img);
+      b.appendChild(el('span', null, r.label || '사진'));
+      b.onclick = function(){
+        setI2iSource({ kind:'ref', id:r.id, label:r.label, url:r.url || null, file:r.file || null });
+      };
+      host.appendChild(b);
+    });
+  }
+
+  function renderI2iMeta(){
+    var meta = $('#i2iSrcMeta');
+    if (!meta) return;
+    meta.textContent = '';
+    var src = i2i.source;
+    if (!src) return;
+    var kindText = src.kind === 'upload' ? '올린 이미지'
+                 : (src.kind === 'gallery' ? '갤러리 사진' : '참조 이미지');
+    meta.appendChild(el('b', null, src.label || kindText));
+    meta.appendChild(el('span', null, kindText));
+    if (src.w && src.h) meta.appendChild(el('span', null, src.w + ' × ' + src.h + ' px'));
+    else meta.appendChild(el('span', null, '크기 확인 중…'));
+  }
+
+  function renderI2iPreview(){
+    var prev = $('#i2iPreview');
+    if (!prev) return;
+    prev.textContent = '';
+    var src = i2i.source;
+    if (!src){
+      prev.className = 'i2i-prev empty';
+      prev.textContent = '밑그림을 고르면 여기에 보여요.';
+      return;
+    }
+    prev.className = 'i2i-prev';
+    var img = el('img');
+    img.alt = src.label || '밑그림';
+    img.src = (src.kind === 'upload') ? (src.dataUrl || '') : (src.url || '');
+    img.onload = function(){
+      if (img.naturalWidth && img.naturalHeight){
+        src.w = img.naturalWidth;
+        src.h = img.naturalHeight;
+      }
+      renderI2iMeta();
+    };
+    prev.appendChild(img);
+  }
+
+  function renderI2i(){
+    renderI2iPreview();
+    renderI2iMeta();
+    renderI2iRefs();
+    applyI2iToInputs();
+    var ta = $('#i2iPrompt');
+    if (ta && document.activeElement !== ta) ta.value = i2i.prompt || '';
+    var hint = $('#i2iBriefHint');
+    if (hint) hint.textContent = (i2i.prompt || '').trim()
+      ? '이 내용으로 변형을 요청합니다.' : '밑그림에서 바꿀 것을 적어 주세요.';
+    renderI2iBar();
+  }
+
+  function renderI2iBar(){
+    var sum = $('#barSum');
+    if (!sum) return;
+    var src = i2i.source;
+    var bits = [src ? (src.label || '밑그림') : '밑그림 없음', '강도 ' + i2iStrengthText()];
+    bits.push(i2i.size === 'auto' ? '비율 자동' : (i2i.width + '×' + i2i.height));
+    if (i2i.count > 1) bits.push(i2i.count + '장');
+    sum.textContent = bits.join(' · ');
+  }
+
+  function generateBtnLabel(){
+    return (tab === 'img2img') ? 'img2img 생성 요청' : '생성 요청';
+  }
+
+  function syncBar(){
+    var btn = $('#btnGenerateBar');
+    if (btn) btn.textContent = generateBtnLabel();
+    var ct = $('#optCount');
+    var want = String(tab === 'img2img' ? i2i.count : genCfg.count);
+    if (ct && ct.value !== want) ct.value = want;
+    if (tab === 'img2img') renderI2iBar();
+    else renderBar();
+  }
+
+  function setI2iSource(src, quiet){
+    i2i.source = src || null;
+    saveI2iCfg();
+    renderI2iPreview();
+    renderI2iMeta();
+    renderI2iRefs();
+    renderI2iBar();
+    if (!quiet){
+      toast(i2i.source
+        ? ('밑그림으로 "' + (i2i.source.label || '이미지') + '" 을(를) 골랐어요.')
+        : '밑그림 선택을 해제했어요.');
+    }
+  }
+
+  // 갤러리에서 고른 사진을 밑그림으로 보내고, 그때 프롬프트도 채운다.
+  function sendToI2i(g){
+    if (!g || !g.image) return;
+    i2i.source = { kind:'gallery', id:g.id, label:g.title || '갤러리 사진', url:g.image };
+    var kr = (g.prompt || '').trim();
+    var en = (g.english_prompt || '').trim();
+    var note = '';
+    var usedEnglish = false;
+    if (kr){
+      i2i.prompt = kr;
+      // 한글 브리프를 넣었는데 번역이 꺼져 있으면(영문 사진에서 돌아온 경우) 다시 NIM 으로.
+      if (i2i.translator === 'none'){ i2i.translator = 'nim'; note = ' 번역은 NIM으로 돌려 두었습니다.'; }
+    } else if (en){
+      i2i.prompt = en;
+      // 영문을 그대로 넣었으니 번역기를 거치지 않게 합니다(영문을 또 번역하면 문장이 망가집니다).
+      if (i2i.translator === 'nim'){ i2i.translator = 'none'; usedEnglish = true; }
+    } else {
+      i2i.prompt = '';
+    }
+    saveI2iCfg();
+    closeLightbox();
+    switchTab('img2img');
+    renderI2i();
+    toast(usedEnglish
+      ? '갤러리 사진을 밑그림으로 보냈어요. 영어 프롬프트라 번역은 「번역 없이」로 맞췄습니다.'
+      : ('갤러리 사진을 밑그림으로 보냈어요. 강도만 조절해 바로 변형해 보세요.' + note));
+  }
+
+  function onI2iFilePicked(ev){
+    var input = ev.target;
+    var file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    if (file.type && file.type.indexOf('image/') !== 0){
+      toast('이미지 파일만 올릴 수 있어요.');
+      return;
+    }
+    if (file.size > I2I_LOAD_LIMIT){
+      toast('이미지가 너무 커요(24MB 이하). 조금 줄여서 다시 시도해 주세요.');
+      return;
+    }
+    toast('밑그림을 준비하는 중이에요…');
+    var fr = new FileReader();
+    fr.onerror = function(){ toast('사진을 읽지 못했어요.'); };
+    fr.onload = function(){
+      var dataUrl = String(fr.result || '');
+      if (!dataUrl){ toast('사진을 읽지 못했어요.'); return; }
+      var img = new Image();
+      img.onload = function(){
+        setI2iSource({
+          kind:'upload', dataUrl:dataUrl,
+          label:(file.name || '올린 이미지').replace(/\.[^.]+$/, '').slice(0, 30),
+          w:img.naturalWidth || null, h:img.naturalHeight || null
+        });
+      };
+      img.onerror = function(){ toast('이미지를 읽지 못했어요. png·jpg·webp 로 다시 시도해 주세요.'); };
+      img.src = dataUrl;
+    };
+    fr.readAsDataURL(file);
+  }
+
+  function bindI2iInputs(){
+    var m = $('#i2iModel');
+    if (m) m.onchange = function(){
+      i2i.model = m.value;
+      var d = modelDefaultsFor(i2i.model);
+      i2i.cfg = d.cfg;
+      i2i.steps = d.steps;
+      i2i.distilled = (i2i.model === 'flux') ? d.distilled : null;
+      var known = Object.keys(MODEL_DEFAULTS).map(function(k){ return MODEL_DEFAULTS[k].negative; });
+      if (!i2i.negative || known.indexOf(i2i.negative) >= 0) i2i.negative = d.negative;
+      saveI2iCfg(); applyI2iToInputs(); renderI2iBar();
+      toast(d.hint + ' 로 맞췄어요.');
+    };
+    var tr = $('#i2iTranslator');
+    if (tr) tr.onchange = function(){ i2i.translator = tr.value; saveI2iCfg(); };
+    var rs = $('#i2iRestore');
+    if (rs) rs.onchange = function(){ i2i.restore = rs.value; saveI2iCfg(); };
+    var fr = $('#i2iFaceRef');
+    if (fr) fr.onchange = function(){ i2i.faceRef = fr.value; saveI2iCfg(); };
+
+    var sz = $('#i2iSize');
+    if (sz) sz.onchange = function(){
+      i2i.size = sz.value;
+      if (i2i.size !== 'auto'){
+        var parts = String(i2i.size).split('x');
+        i2i.width = parseInt(parts[0], 10) || i2i.width;
+        i2i.height = parseInt(parts[1], 10) || i2i.height;
+      }
+      saveI2iCfg(); updateI2iSummary(); renderI2iBar();
+    };
+    var cfg = $('#i2iCfg');
+    if (cfg) cfg.onchange = function(){
+      i2i.cfg = clampNum(cfg.value, 0, 30, i2i.cfg); cfg.value = i2i.cfg;
+      saveI2iCfg(); updateI2iSummary();
+    };
+    var st = $('#i2iSteps');
+    if (st) st.onchange = function(){
+      i2i.steps = Math.round(clampNum(st.value, 1, 150, i2i.steps)); st.value = i2i.steps;
+      saveI2iCfg(); updateI2iSummary();
+    };
+    var di = $('#i2iDistilled');
+    if (di) di.onchange = function(){
+      var fallback = (i2i.distilled === null || i2i.distilled === undefined)
+        ? MODEL_DEFAULTS.flux.distilled : i2i.distilled;
+      i2i.distilled = (di.value === '') ? null : clampNum(di.value, 0, 30, fallback);
+      di.value = (i2i.distilled === null) ? '' : i2i.distilled;
+      saveI2iCfg();
+    };
+    var sd = $('#i2iSeed');
+    if (sd) sd.onchange = function(){
+      i2i.seed = Math.round(clampNum(sd.value, -1, 2147483647, -1));
+      sd.value = i2i.seed;
+      saveI2iCfg();
+    };
+    var ng = $('#i2iNegative');
+    if (ng) ng.oninput = function(){ i2i.negative = ng.value; saveI2iCfg(); };
+
+    var sl = $('#i2iStrength');
+    if (sl){
+      sl.oninput = function(){
+        i2i.strength = Math.round(clampNum(sl.value, 0.05, 0.95, 0.5) * 20) / 20;
+        updateI2iSummary(); renderI2iBar();
+      };
+      sl.onchange = function(){ saveI2iCfg(); };
+    }
+    $$('#i2iQuick .btn').forEach(function(b){
+      b.onclick = function(){
+        var v = clampNum(b.getAttribute('data-strength'), 0.05, 0.95, 0.5);
+        i2i.strength = Math.round(v * 20) / 20;
+        if (sl) sl.value = String(i2i.strength);
+        saveI2iCfg(); updateI2iSummary(); renderI2iBar();
+      };
+    });
+
+    var back = $('#i2iModelDefaults');
+    if (back) back.onclick = function(){
+      var d = modelDefaultsFor(i2i.model);
+      i2i.cfg = d.cfg;
+      i2i.steps = d.steps;
+      i2i.distilled = (i2i.model === 'flux') ? d.distilled : null;
+      i2i.negative = d.negative;
+      i2i.seed = -1;
+      saveI2iCfg(); applyI2iToInputs(); renderI2iBar();
+      toast('모델 기본값으로 되돌렸어요.');
+    };
+
+    var up = $('#i2iUpload');
+    if (up) up.onclick = function(){ var f = $('#fileI2i'); if (f) f.click(); };
+    var cl = $('#i2iClearSrc');
+    if (cl) cl.onclick = function(){ setI2iSource(null); };
+    var fIn = $('#fileI2i');
+    if (fIn) fIn.addEventListener('change', onI2iFilePicked);
+
+    var ta = $('#i2iPrompt');
+    if (ta) ta.addEventListener('input', function(){
+      i2i.prompt = ta.value;
+      var hint = $('#i2iBriefHint');
+      if (hint) hint.textContent = ta.value.trim()
+        ? '이 내용으로 변형을 요청합니다.' : '밑그림에서 바꿀 것을 적어 주세요.';
+      saveI2iCfg();
+    });
+    var pst = $('#i2iPaste');
+    if (pst) pst.onclick = function(){
+      pasteInto($('#i2iPrompt'), function(v){
+        i2i.prompt = v;
+        var hint = $('#i2iBriefHint');
+        if (hint) hint.textContent = '이 내용으로 변형을 요청합니다.';
+        saveI2iCfg();
+      });
+    };
+    var pc = $('#i2iPromptClear');
+    if (pc) pc.onclick = function(){
+      var t2 = $('#i2iPrompt');
+      if (t2){ t2.value = ''; t2.focus(); }
+      i2i.prompt = '';
+      var hint = $('#i2iBriefHint');
+      if (hint) hint.textContent = '밑그림에서 바꿀 것을 적어 주세요.';
+      saveI2iCfg();
+      toast('입력 내용을 지웠어요.');
+    };
+
+    var st2 = $('#i2iForgeStatus');
+    if (st2) st2.onclick = refreshI2iForgeStatus;
+  }
+
+  // img2img 탭 상태 줄: 스튜디오와 같은 정보 + 「밑그림 준비」 확인.
+  function refreshI2iForgeStatus(){
+    var box = $('#i2iForgeStatus');
+    if (!box) return;
+    fetch('api/status', { cache:'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j) throw new Error('bad');
+        var lines = [];
+        lines.push((j.forge_ok ? '<b>Forge 연결됨</b>' : '<b>Forge 연결 안 됨</b>')
+                   + ' · ' + esc(j.forge_url));
+        if (!j.forge_ok && j.error) lines.push(esc(String(j.error).split('\n')[0]));
+        lines.push(i2i.source ? ('밑그림 준비됨 · ' + esc(i2i.source.label || '이미지'))
+                              : '밑그림을 아직 고르지 않았어요');
+        if (j.forge_ok){
+          lines.push(j.reactor && j.reactor.found
+            ? ('ReActor 준비됨 · ' + esc(j.reactor.name || 'reactor'))
+            : 'ReActor를 Forge에서 찾지 못했어요(확장 확인)');
+        }
+        box.innerHTML = lines.map(function(l){
+          return '<span class="gstat-line">' + l + '</span>';
+        }).join('');
+        box.className = 'gstatus ' + (j.forge_ok ? 'ok' : 'bad');
+      })
+      .catch(function(){
+        box.textContent = 'Forge 상태를 확인하지 못했어요.';
+        box.className = 'gstatus bad';
+      });
+  }
+
+  function i2iRequest(){
+    var src = i2i.source || {};
+    var faceRef = D.refs.filter(function(r){ return r.id === i2i.faceRef; })[0] || null;
+    var body = {
+      client_id: clientId,
+      prompt: (i2i.prompt || '').trim(),
+      source: (src.kind === 'upload')
+        ? { kind:'upload', data_url: src.dataUrl || '', label: src.label || '' }
+        : { kind: src.kind, id: src.id, label: src.label || '' },
+      ref: (i2i.restore === 'off' || !faceRef || faceRef.id === 'none')
+        ? { id:'none', label:'참조 없음' }
+        : { id: faceRef.id, label: faceRef.label, url: faceRef.url || null,
+            file: faceRef.file || null },
+      model_type: i2i.model,
+      translator: i2i.translator,
+      restore_face: i2i.restore,
+      size: i2i.size,
+      denoising_strength: i2i.strength,
+      width: i2i.width,
+      height: i2i.height,
+      cfg_scale: i2i.cfg,
+      steps: i2i.steps,
+      seed: i2i.seed,
+      negative: i2i.negative || '',
+      count: Math.round(clampNum(i2i.count, 1, 8, 1))
+    };
+    if (i2i.model === 'flux' && i2i.distilled !== null && i2i.distilled !== undefined){
+      body.distilled_cfg_scale = i2i.distilled;
+    }
+    return body;
+  }
+
+  function onImg2ImgGenerate(){
+    var btn = $('#btnGenerateBar');
+    if (btn && btn.disabled) return;
+    if (!i2i.source){
+      toast('먼저 밑그림 이미지를 골라 주세요. 새 이미지를 올리거나 참조에서 고를 수 있어요.');
+      return;
+    }
+    if (i2i.source.kind === 'upload' && !i2i.source.dataUrl){
+      toast('올린 이미지를 다시 골라 주세요(앱을 다시 열면 올린 파일은 풀립니다).');
+      return;
+    }
+    if (!(i2i.prompt || '').trim()){
+      toast('밑그림에서 바꾸고 싶은 내용을 프롬프트에 적어 주세요.');
+      var ta = $('#i2iPrompt');
+      if (ta) ta.focus();
+      return;
+    }
+    var body = i2iRequest();
+    if (btn){ btn.disabled = true; btn.textContent = '요청 중…'; }
+    fetch('api/img2img', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function(r){ return r.json(); }).then(function(j){
+      if (!j || !j.ok || !j.item){
+        throw new Error((j && (j.message || j.error)) || 'img2img 요청을 받지 못했어요.');
+      }
+      handleGenerateResponse(j, 'img2img');
+    }).catch(function(e){
+      toast((e && e.message) ? String(e.message).slice(0, 140)
+        : 'img2img 요청을 보내지 못했어요. 서버가 켜져 있는지 확인해 주세요.');
+    }).then(function(){
+      if (btn){ btn.disabled = false; btn.textContent = generateBtnLabel(); }
+    });
+  }
+
   /* ══════════════ 생성 요청 ══════════════ */
   function onGenerate(){
     var req = currentRequest();
@@ -2310,29 +3032,35 @@
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     }).then(function(r){ return r.json(); }).then(function(j){
-      if (!j || !j.ok || !j.item) throw new Error((j && j.error) || '생성 요청을 받지 못했어요.');
-      var items = (j.items && j.items.length) ? j.items : [j.item];
-      var fresh = {};
-      items.forEach(function(it){ fresh[it.id] = true; });
-      D.gallery = items.concat(D.gallery.filter(function(x){ return !fresh[x.id]; }));
-      D.galleryTotal = (D.galleryTotal || 0) + items.length;
-      pollStartAt = Date.now();
-      // 장수가 늘어난 만큼 자동 갱신(폴링) 시간도 늘립니다.
-      pollForceUntil = pollStartAt + MAX_POLL_MS + (items.length - 1) * POLL_PER_IMAGE_MS;
-      galleryFilter = 'all';        // 필터가 걸려 있으면 새 카드가 안 보일 수 있어 풀어 준다
-      switchTab('gallery');
-      renderGallery();
-      scrollTopNow();
-      syncPoll();
-      toast(items.length > 1
-        ? ('생성을 시작했어요. ' + items.length + '장이 차례로 갤러리에 채워집니다.')
-        : '생성을 시작했어요. 끝나면 이 카드가 사진으로 바뀝니다.');
+      if (!j || !j.ok || !j.item) throw new Error((j && (j.message || j.error)) || '생성 요청을 받지 못했어요.');
+      handleGenerateResponse(j, 'studio');
     }).catch(function(e){
       toast((e && e.message) ? String(e.message).slice(0, 120)
                              : '생성 요청을 보내지 못했어요. 서버가 켜져 있는지 확인해 주세요.');
     }).then(function(){
-      if (btn){ btn.disabled = false; btn.textContent = '생성 요청'; }
+      if (btn){ btn.disabled = false; btn.textContent = generateBtnLabel(); }
     });
+  }
+
+  // /api/generate 와 /api/img2img 가 함께 쓰는 응답 처리(카드를 갤러리 맨 위에 붙이고 폴링 시작).
+  function handleGenerateResponse(j, kind){
+    var items = (j.items && j.items.length) ? j.items : [j.item];
+    var fresh = {};
+    items.forEach(function(it){ fresh[it.id] = true; });
+    D.gallery = items.concat(D.gallery.filter(function(x){ return !fresh[x.id]; }));
+    D.galleryTotal = (D.galleryTotal || 0) + items.length;
+    pollStartAt = Date.now();
+    // 장수가 늘어난 만큼 자동 갱신(폴링) 시간도 늘립니다.
+    pollForceUntil = pollStartAt + MAX_POLL_MS + (items.length - 1) * POLL_PER_IMAGE_MS;
+    galleryFilter = 'all';        // 필터가 걸려 있으면 새 카드가 안 보일 수 있어 풀어 준다
+    switchTab('gallery');
+    renderGallery();
+    scrollTopNow();
+    syncPoll();
+    var head = (kind === 'img2img') ? 'img2img를' : '생성을';
+    toast(items.length > 1
+      ? (head + ' 시작했어요. ' + items.length + '장이 차례로 갤러리에 채워집니다.')
+      : (head + ' 시작했어요. 끝나면 이 카드가 사진으로 바뀝니다.'));
   }
 
   /* ══════════════ 새로고침 & 자동 상태 확인 ══════════════ */
@@ -2508,7 +3236,7 @@
         D.refs.push(j.item);
         refId = j.item.id;
         saveDraft();
-        renderRefs(); renderPrompt();
+        renderRefs(); renderI2iRefs(); renderPrompt();
         toast('참조 이미지로 추가했어요.');
       });
     }).catch(function(){
@@ -2533,10 +3261,13 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     $('#view-studio').hidden = name !== 'studio';
+    $('#view-img2img').hidden = name !== 'img2img';
     $('#view-presets').hidden = name !== 'presets';
     $('#view-gallery').hidden = name !== 'gallery';
+    if (name === 'img2img') renderI2i();
     if (name === 'presets') renderPresets();
     if (name === 'gallery') renderGallery();
+    syncBar();
     // 탭을 옮기면 항상 그 탭의 처음부터 보여 줍니다(갤러리가 아래에서 열리는 문제).
     if (changed) scrollTopNow();
   }
@@ -2552,6 +3283,8 @@
   function renderAll(){
     renderCats();
     renderRefs();
+    renderI2iRefs();
+    if (tab === 'img2img') renderI2i();
     if (tab === 'presets') renderPresets();
     if (tab === 'gallery') renderGallery();
     else $('#gcount').textContent = String(D.galleryTotal || D.gallery.length);
@@ -2625,8 +3358,12 @@
     var btnGen = $('#btnGenerate');
     if (btnGen) btnGen.addEventListener('click', onGenerate);
     var btnGenBar = $('#btnGenerateBar');
-    if (btnGenBar) btnGenBar.addEventListener('click', onGenerate);
+    if (btnGenBar) btnGenBar.addEventListener('click', function(){
+      if (tab === 'img2img') onImg2ImgGenerate();
+      else onGenerate();
+    });
     bindGenInputs();
+    bindI2iInputs();
 
     $('#lbClose').onclick = closeLightbox;
     $('#rmClose').onclick = closeRefModal;
@@ -2663,6 +3400,7 @@
       if (document.visibilityState === 'visible'){
         refresh(true);
         refreshForgeStatus();
+        refreshI2iForgeStatus();
       }
       syncPoll();
     });
@@ -2672,9 +3410,12 @@
   function boot(){
     loadLocal();
     loadGenCfg();
+    loadI2iCfg();
     bind();
     applyGenCfgToInputs();
+    applyI2iToInputs();
     refreshForgeStatus();
+    refreshI2iForgeStatus();
     var pre = (window.initialData && window.initialData.groups) ? window.initialData : null;
     if (pre){
       applyData(pre, true);

@@ -101,6 +101,15 @@ class MockHandler(BaseHTTPRequestHandler):
                 "images": [PNG_B64],
                 "info": json.dumps({"seed": 12345, "sd_model_name": "mock"}),
             })
+        if self.path.startswith("/sdapi/v1/img2img"):
+            body = self._read_body()
+            server.img2img_payloads.append(body)
+            if server.fail_status:
+                return self._json(server.fail_status, {"error": "mock failure"})
+            return self._json(200, {
+                "images": [PNG_B64],
+                "info": json.dumps({"seed": 777, "sd_model_name": "mock"}),
+            })
         if self.path.startswith("/v1beta/models/") and self.path.endswith(":generateContent"):
             body = self._read_body()
             server.gemini_calls.append(body)
@@ -123,6 +132,7 @@ class GenerationTest(unittest.TestCase):
     def setUpClass(cls):
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
         cls.server.payloads = []
+        cls.server.img2img_payloads = []
         cls.server.nim_calls = []
         cls.server.gemini_calls = []
         cls.server.fail_status = 0
@@ -140,6 +150,7 @@ class GenerationTest(unittest.TestCase):
 
     def setUp(self):
         self.server.payloads.clear()
+        self.server.img2img_payloads.clear()
         self.server.nim_calls.clear()
         self.server.gemini_calls.clear()
         self.server.fail_status = 0
@@ -496,6 +507,234 @@ class GenerationTest(unittest.TestCase):
                 os.environ.pop("NIM_MAX_TOKENS", None)
             else:
                 os.environ["NIM_MAX_TOKENS"] = old
+
+    # ------------------------------------------------------------------
+    # img2img — /sdapi/v1/img2img · 변형 강도 · 밑그림 비율 자동 · 다중 장수
+    # ------------------------------------------------------------------
+    def _img2img(self, **body):
+        payload = {
+            "prompt": "카페 창가에 앉은 여성, 노을 조명으로",
+            "source": {"kind": "ref", "id": "portrait", "label": "기준 초상화"},
+            "ref": {"id": "none", "label": "참조 없음"},
+            "model_type": "sdxl",
+            "translator": "nim",
+            "restore_face": "None",
+            "size": "auto",
+            "denoising_strength": 0.5,
+            "count": 1,
+        }
+        payload.update(body)
+        response = self.client.post("/api/img2img", json=payload)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        data = response.get_json()
+        self.assertTrue(data["ok"], data)
+        return data
+
+    def test_img2img_calls_img2img_endpoint_with_pure_base64(self):
+        data = self._img2img()
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["status"], "done", item.get("memo"))
+        self.assertTrue(item["image"].startswith("api/image/"))
+        self.assertTrue(item["english_prompt"].startswith("korean woman"))
+        # 메모에 img2img 와 강도가 남는다
+        self.assertIn("img2img (강도 0.50)", item["memo"])
+        self.assertIn("SDXL", item["memo"])
+        self.assertIn("밑그림 비율 자동", item["memo"])
+
+        self.assertEqual(self.server.payloads, [])          # txt2img 는 부르지 않는다
+        payload = self.server.img2img_payloads[-1]
+        expected = base64.b64encode((ROOT / "assets" / "ref-portrait.jpg").read_bytes()).decode()
+        self.assertEqual(payload["init_images"], [expected])
+        self.assertEqual(payload["denoising_strength"], 0.5)
+        self.assertEqual(payload["resize_mode"], 0)
+        self.assertIs(payload["include_init_images"], False)
+        self.assertEqual(payload["steps"], 28)
+        self.assertNotIn("distilled_cfg_scale", payload)   # SDXL
+        self.assertEqual(payload["override_settings"]["sd_model_checkpoint"],
+                         "sdxl/RealVisXL_V5.0_fp16.safetensors [6a35a78557]")
+        self.assertEqual(self.client.get("/" + item["image"]).status_code, 200)
+
+    def test_img2img_upload_source_uses_pure_base64(self):
+        data_url = "data:image/png;base64," + PNG_B64
+        data = self._img2img(source={"kind": "upload", "data_url": data_url, "label": "밑그림"})
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["status"], "done", item.get("memo"))
+        payload = self.server.img2img_payloads[-1]
+        self.assertEqual(payload["init_images"], [PNG_B64])   # data URL 헤더가 없어야 한다
+
+    def test_img2img_gallery_source_uses_saved_image(self):
+        # seed 갤러리(g_01)는 assets/ 사진을 가리킨다
+        row = None
+        for candidate in ("g_01", "g_02"):
+            payload = self.client.get("/api/gallery?limit=40").get_json()
+            row = next((x for x in payload["items"] if x["id"] == candidate), None)
+            if row:
+                break
+        self.assertIsNotNone(row, "seed 갤러리 항목을 찾지 못했습니다")
+        data = self._img2img(source={"kind": "gallery", "id": row["id"], "label": row["title"]})
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["status"], "done", item.get("memo"))
+        name = row["image"].split("/")[-1]
+        expected = base64.b64encode((ROOT / "assets" / name).read_bytes()).decode()
+        self.assertEqual(self.server.img2img_payloads[-1]["init_images"], [expected])
+
+    def test_img2img_denoising_strength_reaches_forge_and_is_clamped(self):
+        data = self._img2img(denoising_strength=0.35)
+        self._wait(data["item"]["id"])
+        self.assertEqual(self.server.img2img_payloads[-1]["denoising_strength"], 0.35)
+
+        low = studio_app._img2img_settings({"denoising_strength": 0.01})
+        self.assertEqual(low["denoising_strength"], 0.05)
+        high = studio_app._img2img_settings({"denoising_strength": 2})
+        self.assertEqual(high["denoising_strength"], 0.95)
+        step = studio_app._img2img_settings({"denoising_strength": 0.37})
+        self.assertEqual(step["denoising_strength"], 0.35)     # 0.05 단위로 맞춤
+        default = studio_app._img2img_settings({})
+        self.assertEqual(default["denoising_strength"], 0.50)
+        bad = studio_app._img2img_settings({"denoising_strength": "abc"})
+        self.assertEqual(bad["denoising_strength"], 0.50)
+
+    def test_img2img_auto_size_keeps_source_ratio(self):
+        # 400x600 (2:3) 밑그림 → 64의 배수이면서 2:3 비율인 크기로 보낸다
+        png = make_png((400, 600))
+        data_url = "data:image/png;base64," + base64.b64encode(png).decode()
+        data = self._img2img(source={"kind": "upload", "data_url": data_url}, size="auto")
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["status"], "done", item.get("memo"))
+        payload = self.server.img2img_payloads[-1]
+        expected = forge_client.auto_img2img_size(400, 600)
+        self.assertEqual((payload["width"], payload["height"]), expected)
+        self.assertEqual(expected, (704, 1024))
+        self.assertIn("704x1024", item["memo"])
+
+    def test_img2img_explicit_size_is_used(self):
+        data = self._img2img(size="832x1216")
+        item = self._wait(data["item"]["id"])
+        payload = self.server.img2img_payloads[-1]
+        self.assertEqual((payload["width"], payload["height"]), (832, 1216))
+        self.assertNotIn("밑그림 비율 자동", item["memo"])
+
+    def test_img2img_reactor_on_and_off(self):
+        data = self._img2img(ref={"id": "portrait", "label": "기준 초상화",
+                                 "url": "assets/ref-portrait.jpg"}, restore_face="None")
+        item = self._wait(data["item"]["id"])
+        self.assertIn("ReActor None", item["memo"])
+        args = self.server.img2img_payloads[-1]["alwayson_scripts"]["reactor"]["args"]
+        self.assertEqual(len(args), 21)
+        expected = base64.b64encode((ROOT / "assets" / "ref-portrait.jpg").read_bytes()).decode()
+        self.assertEqual(args[0], expected)
+
+        data = self._img2img(ref={"id": "portrait", "label": "기준 초상화",
+                                 "url": "assets/ref-portrait.jpg"}, restore_face="off")
+        item = self._wait(data["item"]["id"])
+        self.assertIn("적용 안 함", item["memo"])
+        self.assertNotIn("alwayson_scripts", self.server.img2img_payloads[-1])
+
+    def test_img2img_flux_sends_distilled_cfg(self):
+        data = self._img2img(model_type="flux")
+        item = self._wait(data["item"]["id"])
+        payload = self.server.img2img_payloads[-1]
+        self.assertEqual(payload["distilled_cfg_scale"], 3.5)
+        self.assertEqual(payload["sampler_name"], "Euler")
+        self.assertIn("Flux.1", item["memo"])
+
+    def test_img2img_batch_count_one_translation(self):
+        before = len(self.server.nim_calls)
+        data = self._img2img(count=3, seed=400)
+        self.assertEqual(len(data["items"]), 3)
+        for idx, it in enumerate(data["items"], start=1):
+            self.assertIn("(%d/3)" % idx, it["title"])
+        finished = [self._wait(it["id"]) for it in data["items"]]
+        self.assertTrue(all(f["status"] == "done" for f in finished), finished)
+        self.assertEqual(len(self.server.img2img_payloads), 3)
+        self.assertEqual([p["seed"] for p in self.server.img2img_payloads], [400, 401, 402])
+        self.assertEqual(len(self.server.nim_calls) - before, 1)   # 번역은 1회만
+        # 모두 같은 밑그림으로 만든다
+        inits = {tuple(p["init_images"]) for p in self.server.img2img_payloads}
+        self.assertEqual(len(inits), 1)
+        self.assertTrue(all(f["image"] for f in finished))
+
+    def test_img2img_requires_source_and_prompt(self):
+        no_source = self.client.post("/api/img2img", json={"prompt": "바꿔 줘"})
+        self.assertEqual(no_source.status_code, 400)
+        self.assertEqual(no_source.get_json()["error"], "source_required")
+
+        empty_prompt = self.client.post("/api/img2img", json={
+            "prompt": "   ", "source": {"kind": "ref", "id": "portrait"}})
+        self.assertEqual(empty_prompt.status_code, 400)
+        self.assertEqual(empty_prompt.get_json()["error"], "prompt_required")
+        self.assertEqual(self.server.img2img_payloads, [])
+
+    def test_img2img_translator_none_uses_prompt_as_is(self):
+        before = len(self.server.nim_calls)
+        data = self._img2img(translator="none", prompt="same pose, golden hour light")
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["english_prompt"], "same pose, golden hour light")
+        self.assertEqual(len(self.server.nim_calls), before)
+        self.assertEqual(self.server.img2img_payloads[-1]["prompt"], "same pose, golden hour light")
+
+    def test_img2img_forge_failure_marks_error(self):
+        self.server.fail_status = 500
+        data = self._img2img()
+        item = self._wait(data["item"]["id"])
+        self.assertEqual(item["status"], "error")
+        self.assertIn("img2img", item["memo"])
+
+
+class Img2ImgUnitTest(unittest.TestCase):
+    """img2img 페이로드·밑그림 비율 계산 단위 테스트(서버 없이)."""
+
+    def test_auto_size_is_multiple_of_64_and_keeps_ratio(self):
+        for width, height in ((1024, 1024), (400, 600), (600, 400), (832, 1216),
+                              (1920, 1080), (1080, 1920), (900, 1600)):
+            size_w, size_h = forge_client.auto_img2img_size(width, height)
+            self.assertEqual(size_w % 64, 0, (width, height, size_w, size_h))
+            self.assertEqual(size_h % 64, 0, (width, height, size_w, size_h))
+            long_edge = max(size_w, size_h)
+            self.assertGreaterEqual(long_edge, 1024)
+            self.assertLessEqual(long_edge, 1216)
+            # 세로/가로 방향이 뒤집히지 않고, 비율도 20% 안에서 유지된다
+            self.assertEqual(size_h >= size_w, height >= width, (width, height, size_w, size_h))
+            want = width / float(height)
+            got = size_w / float(size_h)
+            self.assertLess(abs(got - want) / want, 0.2, (width, height, size_w, size_h))
+
+    def test_auto_size_defaults(self):
+        self.assertEqual(forge_client.auto_img2img_size(1024, 1024), (1024, 1024))
+        self.assertEqual(forge_client.auto_img2img_size(0, 0), (1024, 1024))
+        self.assertEqual(forge_client.auto_img2img_size(None, None), (1024, 1024))
+        self.assertEqual(forge_client.auto_img2img_size(1216, 832), (1024, 704))
+
+    def test_build_img2img_payload_sdxl_vs_flux(self):
+        sdxl = forge_client.build_img2img_payload(
+            "a woman, golden hour", "sdxl", "QUJD", 0.55,
+            checkpoint="sdxl/RealVisXL_V5.0_fp16.safetensors [6a35a78557]",
+            width=704, height=1024, steps=30, cfg=5.5, seed=42)
+        self.assertEqual(sdxl["init_images"], ["QUJD"])
+        self.assertEqual(sdxl["denoising_strength"], 0.55)
+        self.assertEqual(sdxl["resize_mode"], 0)
+        self.assertEqual((sdxl["width"], sdxl["height"]), (704, 1024))
+        self.assertEqual(sdxl["steps"], 30)
+        self.assertEqual(sdxl["cfg_scale"], 5.5)
+        self.assertEqual(sdxl["seed"], 42)
+        self.assertNotIn("distilled_cfg_scale", sdxl)
+        self.assertEqual(sdxl["sampler_name"], "DPM++ 2M")
+
+        flux = forge_client.build_img2img_payload("a woman.", "flux", "QUJD")
+        self.assertEqual(flux["distilled_cfg_scale"], 3.5)
+        self.assertEqual(flux["cfg_scale"], 1.0)
+        self.assertEqual(flux["sampler_name"], "Euler")
+        self.assertEqual(flux["denoising_strength"], 0.5)     # 기본값
+
+    def test_build_img2img_payload_strips_data_url_and_reactor(self):
+        args = forge_client.build_reactor_args("RkFLRQ==", "None")
+        payload = forge_client.build_img2img_payload(
+            "a woman.", "sdxl", "data:image/png;base64,QUJD", 0.4,
+            reactor_args=args, script_name="reactor")
+        self.assertEqual(payload["init_images"], ["QUJD"])
+        self.assertEqual(payload["alwayson_scripts"]["reactor"]["args"], args)
+        with self.assertRaises(forge_client.ForgeError):
+            forge_client.build_img2img_payload("a woman.", "sdxl", "", 0.4)
 
 
 class CatalogAndPromptTest(unittest.TestCase):

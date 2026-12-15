@@ -9,12 +9,14 @@ GPU 일은 데스크톱이 합니다.
               │  Flask 앱 (app.py)  ── 칩·프리셋·갤러리(SQLite), 참조 사진
               │      ├─ 번역:  NVIDIA NIM (z-ai/glm-5.3-flash)  또는  Gemini
               │      └─ 생성:  Forge API  http://192.168.45.47:7860/sdapi/v1/txt2img
+              │                                              …/sdapi/v1/img2img  (밑그림 변형 탭)
               ▼                     (+ ReActor 로 참조 사진의 얼굴 얹기)
 [ 데스크톱 ]  WebUI Forge ── SDXL(RealVisXL) / Flux.1(NF4)
 ```
 
 - `김비서 포토 스튜디오` 미니앱을 기반으로, 데스크톱 Forge와 직접 통신하도록 고친 판입니다.
 - 참조 이미지를 고르면 Forge의 **ReActor**(얼굴 교체)가 `alwayson_scripts`로 자동으로 붙습니다.
+- **`img2img` 탭**에서 밑그림(갤러리 사진·참조 이미지·새 업로드)을 놓고 변형 강도만큼 다시 그릴 수 있습니다(`/sdapi/v1/img2img`).
 - `installation_guide/webui-forge-local/` 의 번역·프리셋·체크포인트 매칭 로직을 그대로 쓰고,
   CLI 대신 웹 화면과 백그라운드 작업으로 감쌌습니다.
 - 노트북 대신 **리눅스 홈서버**에 두고 같은 공유기의 폰에서 접속할 수도 있습니다 → 아래 **3-3**
@@ -239,6 +241,7 @@ journalctl --user -u local-photo-studio -f
 | **Generate 패널** (오른쪽 위) | **생성 모델**(SDXL / Flux.1), **번역기**(NIM / Gemini / 번역 없이), **ReActor 얼굴 복원**(None / CodeFormer / **적용 안 함 = 원본 얼굴 유지**)을 고릅니다. 아래 **엔진 세부 설정**을 펼치면 **해상도·비율**(세로 화보 832×1216 등), **CFG Scale**, **Distilled CFG**(Flux), **Steps**, **Seed**, **Negative Prompt** 를 만질 수 있고, 모델을 바꾸면 그 모델 기본값으로 자동 세팅됩니다. 설정은 브라우저에 저장됩니다. 상태 줄에 Forge 연결·ReActor·키 유무가 나오고, 누르면 다시 확인합니다. |
 | **Reference** | 참조 이미지 선택. `참조 없음` 이 아니면 ReActor가 얼굴을 얹습니다. `+` 로 내 사진을 올릴 수 있습니다. |
 | **프리셋** | **`현재 조합을 프리셋으로 저장`을 눌러 저장한 것만** 목록에 쌓입니다. 첫 실행에 깔리는 6개는 `예시` 묶음으로 따로 보입니다(지워지지 않음). |
+| **img2img** | 밑그림 이미지를 골라(새로 올리기 / 참조 이미지 목록 / 갤러리의 **img2img로 보내기**) **변형 강도(0.05~0.95)** 만큼 다시 그립니다. 모델·ReActor·엔진 설정·장수(1~8장)는 하단 바까지 스튜디오와 같습니다. 아래 **4-2** |
 | **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**. |
 | **하단 바** | 맨 앞의 **1~8장** 선택으로 같은 프롬프트를 여러 장 만들 수 있습니다(번역은 1회만). |
 
@@ -256,6 +259,35 @@ journalctl --user -u local-photo-studio -f
      한 장이 실패해도 나머지는 계속 진행하고, 그 카드만 `error` + 사유가 됩니다.
      Seed 가 `-1` 이면 매번 랜덤, 고정값이면 장마다 1씩 올려 서로 다른 그림을 만듭니다.
 3. 화면은 갤러리를 3초마다 다시 읽어 카드를 갱신합니다(1장 10분 + 장마다 4분).
+
+### 4-2. img2img — 밑그림에서 변형하기
+
+스튜디오가 `txt2img`(글로 새로 그리기)라면, **img2img 탭**은 이미 있는 사진을 밑그림으로 두고
+**변형 강도(denoising strength)** 만큼만 다시 그립니다. 구도·얼굴·의상은 살리고 조명·배경·질감만 바꾸고 싶을 때 씁니다.
+
+**밑그림 고르는 세 가지 길**
+
+| 방법 | 설명 |
+| --- | --- |
+| **＋ 새 이미지 올리기** | png·jpg·webp (24MB 이하)를 그대로 올립니다. 목록에 없는 사진으로 시작할 때 |
+| **참조 이미지에서 고르기** | 스튜디오의 `Reference` 에 있는 사진을 그대로 밑그림으로 |
+| **갤러리 → 사진 크게 보기 → `img2img로 보내기`** | 그 사진이 밑그림이 되고, **그때의 프롬프트가 입력창에 채워진 채** img2img 탭으로 넘어갑니다. 한글 브리프가 있으면 그것을, 없으면 영어 프롬프트를 넣고 번역은 `번역 없이` 로 맞춥니다 |
+
+**변형 강도** — 슬라이더(0.05~0.95, 0.05 단위, 기본 0.50)와 빠른 선택 세 가지
+
+| 버튼 | 값 | 이런 때 |
+| --- | --- | --- |
+| 디테일 보정 | 0.35 | 구도·인물을 거의 그대로 두고 결·질감만 다듬기 |
+| 부분 변형 | 0.55 | 옷·표정·소품을 조금 바꾸기 |
+| 크게 변주 | 0.75 | 같은 인물로 다른 그림에 가깝게 |
+
+**해상도** — 엔진 세부 설정의 기본값이 **`밑그림 비율 자동 맞춤`** 입니다. 밑그림의 원본 비율을 유지하면서
+가로·세로를 64의 배수로 맞춰 긴 변 1024~1216 사이로 보냅니다(예: 2:3 사진 → `704 × 1024`). 예전 프리셋
+(832×1216 등)을 직접 고를 수도 있습니다.
+
+하단 바에서 **1~8장**을 고르고 **img2img 생성 요청** 을 누르면, 스튜디오와 똑같이 갤러리에 `생성 중` 카드가
+생기고 끝나는 대로 사진으로 바뀝니다. 번역·Forge 확인은 장수와 상관없이 **한 번만** 하고, 시드를 고정하면
+장마다 1씩 올려 서로 다른 장을 만듭니다. 결과 카드의 메모에는 `img2img (강도 0.50) · SDXL · …` 처럼 남습니다.
 
 ---
 
@@ -284,6 +316,7 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | GET | `/api/load` | 칩 카탈로그·프리셋·갤러리·참조 목록 한 번에 |
 | GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `generating`/`done`/`error` |
 | POST | `/api/generate` | `{options, prompt, ref, model_type, translator, restore_face, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings}` |
+| POST | `/api/img2img` | `{prompt, source, ref, model_type, translator, restore_face, size, denoising_strength, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings, source}` |
 | GET | `/api/status` | Forge 연결·ReActor·번역 키 상태, 모델별 기본 생성값 |
 | GET | `/api/image/<name>` | 저장된 이미지(`?b64=1` 이면 base64) |
 | POST | `/api/refs` | 참조 이미지 업로드(`{label, data_url}`) |
@@ -312,6 +345,28 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 - `restore_face`: `None` / `CodeFormer` / **`off`**(참조가 있어도 ReActor를 붙이지 않음).
 - `distilled_cfg_scale` 은 Flux 전용입니다(SDXL 요청에는 넣지 않습니다).
 - `count` 는 1~8(그 이상은 8로 맞춤). 응답의 `item` 은 첫 장, `items` 는 전체 카드입니다.
+
+`POST /api/img2img` 예시 — 밑그림은 **업로드(base64)** 또는 **이미 저장된 사진의 식별자** 로 줍니다.
+
+```json
+{
+  "prompt": "같은 구도에서 노을 조명, 배경을 호텔 테라스로",
+  "source": {"kind": "gallery", "id": "g_01"},
+  "ref": {"id": "portrait", "label": "기준 초상화", "url": "assets/ref-portrait.jpg"},
+  "model_type": "sdxl",
+  "translator": "nim",
+  "restore_face": "None",
+  "size": "auto",
+  "denoising_strength": 0.35,
+  "count": 2
+}
+```
+
+- `source.kind`: `upload`(`data_url` 동반, `data:image/...;base64,` 또는 순수 base64) /
+  `gallery`(`id`: 갤러리 카드 id) / `ref`(`id`: 참조 이미지 id) / `file`(`url`: `api/image/<name>` 등)
+- `size`: `auto`(밑그림 비율 자동, 기본) 또는 `832x1216` 같은 고정 크기.
+- `denoising_strength`: 0.05~0.95, 0.05 단위로 보정(기본 0.50).
+- 결과는 `/api/generate` 와 같은 `gallery` 테이블에 쌓이고, 메모에 `img2img (강도 0.35)` 가 남습니다.
 
 ---
 
@@ -363,6 +418,12 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 - Flux/SDXL 프리셋과 체크포인트 해시 제거 매칭
 - Forge 실패 시 `error` + 사유 기록
 - 업로드한 참조 사진이 ReActor 원본으로 들어가는지
+- **img2img**: `/sdapi/v1/img2img` 로 나가는지(`init_images` 가 헤더 없는 순수 base64), `denoising_strength`
+  가 0.05~0.95·0.05 단위로 보정되는지, SDXL 은 `distilled_cfg_scale` 을 빼고 Flux 는 넣는지
+- **img2img 밑그림 비율 자동**: 64의 배수이면서 긴 변 1024~1216, 세로/가로가 뒤집히지 않는지(2:3 → 704×1024)
+- **img2img 밑그림 받기**: 업로드 base64, 갤러리 사진(`assets/` 포함), 참조 이미지 셋 다 되는지
+- **img2img 여러 장**: 카드가 장수만큼 생기고 번역은 1회, 시드가 장마다 다른지
+- **img2img ReActor on/off**: 21개 args 가 들어가고 `off` 면 `alwayson_scripts` 가 빠지는지
 
 ---
 
@@ -370,9 +431,9 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 
 | 파일 | 역할 |
 | --- | --- |
-| `app.py` | Flask 서버, SQLite(칩·프리셋·갤러리·참조), `/api/generate` 와 백그라운드 생성 |
+| `app.py` | Flask 서버, SQLite(칩·프리셋·갤러리·참조), `/api/generate`·`/api/img2img` 와 백그라운드 생성 |
 | `translator.py` | NIM / Gemini 번역, 프롬프트 정리 |
-| `forge_client.py` | Forge API 클라이언트, 모델별 프리셋, 체크포인트 매칭, ReActor 인자 |
+| `forge_client.py` | Forge API 클라이언트, 모델별 프리셋, 체크포인트 매칭, txt2img/img2img 페이로드, ReActor 인자 |
 | `index.html` | 화면 한 장(HTML/CSS/JS) |
 | `assets/` | 기본 참조 이미지·씨앗 사진 |
 | `run.bat` | Windows 실행(가상환경·패키지·브라우저) |
