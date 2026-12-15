@@ -116,7 +116,7 @@ PORT=5000
 | `DEFAULT_MODEL_TYPE` | `sdxl` | 화면에서 고른 값이 우선 |
 | `FLUX_CHECKPOINT` / `SDXL_CHECKPOINT` | `flux1-dev-bnb-nf4-v2` / `RealVisXL_V5.0_fp16` | 파일명만 적어도 됩니다 |
 | `NIM_MODEL` / `GEMINI_MODEL` | `z-ai/glm-5.3-flash` / `gemini-3.5-flash-lite` | 번역 모델 |
-| `NIM_MAX_TOKENS` | `1024` | 추론형 모델에서 번역문이 잘리면 `2048` |
+| `NIM_MAX_TOKENS` | `1024` | 번역 요청의 출력 한도. 추론형 모델은 `2048`~`10240` 처럼 넉넉히 |
 | `REACTOR_RESTORE_FACE` | `None` | `None` / `CodeFormer` |
 | `REACTOR_RESTORE_VISIBILITY` | `1.0` | 복원 강도 |
 | `FORGE_TIMEOUT` | `900` | 한 장 생성 제한 시간(초) |
@@ -235,23 +235,27 @@ journalctl --user -u local-photo-studio -f
 
 | 영역 | 하는 일 |
 | --- | --- |
-| **스튜디오** | 대상·배경·의상·포즈·샷·분위기 칩을 고르면 아래 **Request Brief** 에 한글 프롬프트가 자동으로 조립됩니다. 문장을 직접 고쳐도 됩니다(옵션대로 = 되돌리기). |
-| **Generate 패널** (오른쪽 위) | **생성 모델**(SDXL / Flux.1), **번역기**(NIM / Gemini / 번역 없이), **ReActor 얼굴 복원**(None / CodeFormer)을 고릅니다. 설정은 브라우저에 저장됩니다. 아래 상태 줄에 Forge 연결·ReActor·키 유무가 나오고, ** 누르면 다시 확인**합니다. |
+| **스튜디오** | 칩을 **구도(샷) → 대상 인물 → 포즈 → 의상 → 배경 → 표정/분위기 → 조명 → 질감** 순으로 놓았습니다(프롬프트 앞쪽 단어가 더 강하게 먹기 때문). 고르면 아래 **Request Brief** 에 한글 프롬프트가 자동으로 조립되고, **옵션대로 / 내용 삭제 / 붙여넣기** 로 직접 고쳐 쓸 수 있습니다. 대상 인물은 칩 제목이 아니라 **상세 묘사(desc)** 가 프롬프트에 들어갑니다. |
+| **Generate 패널** (오른쪽 위) | **생성 모델**(SDXL / Flux.1), **번역기**(NIM / Gemini / 번역 없이), **ReActor 얼굴 복원**(None / CodeFormer / **적용 안 함 = 원본 얼굴 유지**)을 고릅니다. 아래 **엔진 세부 설정**을 펼치면 **해상도·비율**(세로 화보 832×1216 등), **CFG Scale**, **Distilled CFG**(Flux), **Steps**, **Seed**, **Negative Prompt** 를 만질 수 있고, 모델을 바꾸면 그 모델 기본값으로 자동 세팅됩니다. 설정은 브라우저에 저장됩니다. 상태 줄에 Forge 연결·ReActor·키 유무가 나오고, 누르면 다시 확인합니다. |
 | **Reference** | 참조 이미지 선택. `참조 없음` 이 아니면 ReActor가 얼굴을 얹습니다. `+` 로 내 사진을 올릴 수 있습니다. |
-| **프리셋** | 자주 쓰는 조합 저장·불러오기. |
-| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인. |
+| **프리셋** | **`현재 조합을 프리셋으로 저장`을 눌러 저장한 것만** 목록에 쌓입니다. 첫 실행에 깔리는 6개는 `예시` 묶음으로 따로 보입니다(지워지지 않음). |
+| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**. |
+| **하단 바** | 맨 앞의 **1~8장** 선택으로 같은 프롬프트를 여러 장 만들 수 있습니다(번역은 1회만). |
 
 하단의 **생성 요청** 을 누르면 끝입니다. 채팅이 아니라 이 앱이 직접 데스크톱 Forge를 부릅니다.
 
 ### 4-1. 생성이 흘러가는 순서
 
 1. `POST /api/generate` → 갤러리에 `status='generating'` 줄을 만들고 **즉시** 응답합니다.
-2. 백그라운드 스레드가
+   (하단에서 `2~8장`을 골랐으면 줄을 그만큼 만들고 `title` 에 `(1/3)` 처럼 표시합니다.)
+2. 백그라운드 스레드가 **준비를 한 번만** 하고
    - Forge가 켜져 있는지, 체크포인트가 있는지 확인하고 (여기서 막히면 번역 크레딧을 쓰지 않습니다),
-   - 한글 프롬프트를 고른 번역기로 영문으로 바꾸고 (Flux=문장, SDXL=태그),
-   - 참조 이미지가 있으면 ReActor 인자를 붙여 `/sdapi/v1/txt2img` 를 호출하고,
-   - 돌아온 PNG를 `data/files/` 에 저장한 뒤 갤러리 줄을 `done` 으로 바꿉니다. 실패하면 `error` + 사유.
-3. 화면은 갤러리를 3초마다 다시 읽어 카드를 갱신합니다(최대 10분).
+   - 한글 프롬프트를 고른 번역기로 영문으로 바꾸고 (Flux=문장, SDXL=태그) — **장수와 상관없이 1회**,
+   - 참조 이미지가 있으면 ReActor 인자를 준비하고 (복원이 `적용 안 함` 이면 붙이지 않음),
+   - 장수만큼 `/sdapi/v1/txt2img` 를 차례로 호출해 `data/files/` 에 저장하고, 끝나는 카드부터 `done` 으로 바꿉니다.
+     한 장이 실패해도 나머지는 계속 진행하고, 그 카드만 `error` + 사유가 됩니다.
+     Seed 가 `-1` 이면 매번 랜덤, 고정값이면 장마다 1씩 올려 서로 다른 그림을 만듭니다.
+3. 화면은 갤러리를 3초마다 다시 읽어 카드를 갱신합니다(1장 10분 + 장마다 4분).
 
 ---
 
@@ -265,7 +269,7 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | 얼굴은 닮았는데 피부·결이 거칠다 | `Restore Face` → `CodeFormer`, `REACTOR_RESTORE_VISIBILITY` 를 `0.6~0.8` 로 |
 | 얼굴이 덜 닮았다 | `Restore Face` → `None`. 참조 사진을 **얼굴이 크고 정면인 것**으로 |
 | 얼굴이 작아서 뭉개진다 | 샷을 클로즈업·상반신으로. ReActor는 작은 얼굴을 잘 못 살립니다 |
-| 참조 얼굴을 그대로 쓰고 싶다 | `REACTOR_ENABLED=0` 으로 끄고 텍스트만으로 생성 |
+| 참조 얼굴을 그대로 쓰고 싶다 | **ReActor 얼굴 복원 → `적용 안 함 (원본 얼굴 유지)`** (참조 사진은 골라 두고 얼굴 교체만 끔) |
 
 참조 사진은 업로드해도 **원본 화질 그대로** 보관합니다(예전 미니앱의 150KB 축소 없음).
 
@@ -279,24 +283,35 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | GET | `/assets/<name>` | 기본 참조·씨앗 사진 |
 | GET | `/api/load` | 칩 카탈로그·프리셋·갤러리·참조 목록 한 번에 |
 | GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `generating`/`done`/`error` |
-| POST | `/api/generate` | `{options, prompt, ref, model_type, translator, restore_face}` → `{ok, item}` |
-| GET | `/api/status` | Forge 연결·ReActor·번역 키 상태 |
+| POST | `/api/generate` | `{options, prompt, ref, model_type, translator, restore_face, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings}` |
+| GET | `/api/status` | Forge 연결·ReActor·번역 키 상태, 모델별 기본 생성값 |
 | GET | `/api/image/<name>` | 저장된 이미지(`?b64=1` 이면 base64) |
 | POST | `/api/refs` | 참조 이미지 업로드(`{label, data_url}`) |
-| GET/POST | `/api/presets`, `/api/chips` | 프리셋·칩 편집 |
+| GET/POST | `/api/presets`, `/api/chips` | 프리셋·칩 편집. `GET /api/presets?saved=1` 은 사용자가 저장한 것만, `?saved=0` 은 예시만 |
 
 `POST /api/generate` 예시:
 
 ```json
 {
-  "options": {"bg": ["bg-03"], "style": ["style-02"]},
+  "options": {"shot": ["shot-02"], "subject": ["subject-01"], "bg": ["bg-03"], "style": ["style-02"]},
   "prompt": "카페 창가에 앉은 여성, 아침 자연광",
   "ref": {"id": "portrait", "label": "기준 초상화", "url": "assets/ref-portrait.jpg"},
   "model_type": "sdxl",
   "translator": "nim",
-  "restore_face": "None"
+  "restore_face": "None",
+  "width": 832,
+  "height": 1216,
+  "cfg_scale": 6.0,
+  "steps": 28,
+  "seed": -1,
+  "negative": "lowres, blurry, watermark",
+  "count": 3
 }
 ```
+
+- `restore_face`: `None` / `CodeFormer` / **`off`**(참조가 있어도 ReActor를 붙이지 않음).
+- `distilled_cfg_scale` 은 Flux 전용입니다(SDXL 요청에는 넣지 않습니다).
+- `count` 는 1~8(그 이상은 8로 맞춤). 응답의 `item` 은 첫 장, `items` 는 전체 카드입니다.
 
 ---
 
@@ -336,8 +351,15 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 
 - `/api/generate` 가 `generating` 으로 즉시 응답하는지
 - 번역 경로: NIM(`chat/completions`), Gemini(`generateContent`), 번역 없이(영문 그대로)
+- `NIM_MAX_TOKENS` 를 .env 에서 바뀌면 그 값이 요청 `max_tokens` 로 나가는지(잘못된 값은 기본값)
 - ReActor 포함/미포함 양쪽에서 payload 모양(`alwayson_scripts.reactor.args` 21개)
-- `Restore Face` `None`/`CodeFormer` 전달
+- `Restore Face` `None`/`CodeFormer`, 그리고 **`off`(적용 안 함)이면 `alwayson_scripts` 가 빠지는지**
+- 엔진 옵션: **해상도·CFG·Steps·Seed·Negative** 가 payload 로 전달되고, 범위를 벗어난 값이 보정되는지,
+  SDXL 요청에는 `distilled_cfg_scale` 이 나가지 않는지
+- **여러 장(count)**: 카드가 장수만큼 생기고, 번역은 1회만, 시드가 장마다 다르게(고정값일 때) 가는지
+- **프리셋**: 생성 요청을 해도 프리셋이 생기지 않고, `저장` 을 눌렀을 때만 목록에 추가되는지,
+  첫 실행 예시 6개가 `예시(saved=0)` 로 빠지는지
+- 칩 그룹이 **구도 → 인물 → …** 순으로 저장·정렬되고, 인물 칩이 제목이 아니라 **묘사(desc)** 로 들어가는지
 - Flux/SDXL 프리셋과 체크포인트 해시 제거 매칭
 - Forge 실패 시 `error` + 사유 기록
 - 업로드한 참조 사진이 ReActor 원본으로 들어가는지

@@ -122,10 +122,12 @@
   .subj-desc b{ color:var(--ink); font-weight:600; margin-right:4px; }
   .editrow .desc-inp{ width:100%; flex:1 1 100%; min-width:0; }
   .editrow input[type=text]{ flex:1; min-width:120px; }
-  input[type=text], input[type=search], select{
+  input[type=text], input[type=search], input[type=number], select{
     border:1px solid var(--line); background:var(--bg); color:var(--ink); border-radius:9px;
     padding:8px 10px; font-size:13px; width:100%; }
-  input[type=text]:focus, select:focus, textarea:focus{ outline:2px solid var(--gold-soft);
+  .gfield input[type=number]{ padding:7px 9px; font-size:12.5px; }
+  input[type=text]:focus, input[type=search]:focus, input[type=number]:focus,
+  select:focus, textarea:focus{ outline:2px solid var(--gold-soft);
     border-color:var(--gold); }
   .fieldlabel{ font-size:11px; color:var(--muted); display:block; margin:0 0 4px 2px; }
 
@@ -149,6 +151,23 @@
   .gstatus.ok b{ color:var(--ok); }
   .gstatus.bad b{ color:var(--block); }
   .gstat-line{ display:block; }
+
+  /* generate — 엔진 세부 설정(접기/펼치기) */
+  .gmore{ margin-top:10px; border-top:1px dashed var(--line-soft); padding-top:8px; }
+  .gmore > summary{ display:flex; align-items:baseline; gap:7px; font-size:11.5px;
+    font-weight:600; color:var(--gold); cursor:pointer; user-select:none; }
+  .gmore > summary::-webkit-details-marker{ display:none; }
+  .gmore > summary::before{ content:"▸"; font-size:10px; }
+  .gmore[open] > summary::before{ content:"▾"; }
+  .gmore > summary .gsum{ margin-left:auto; font-family:var(--cond); font-weight:500;
+    font-size:11px; letter-spacing:.04em; color:var(--muted); text-align:right; }
+  .gmore[open] > summary{ margin-bottom:8px; }
+  .grow2{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .gmore textarea{ width:100%; resize:vertical; border:1px solid var(--line);
+    background:var(--bg); border-radius:9px; padding:7px 9px; font-size:12.5px; line-height:1.5; }
+  .gmore textarea:focus{ outline:2px solid var(--gold-soft); border-color:var(--gold); }
+  .gmore-foot{ display:flex; align-items:center; gap:8px; }
+  .gmore-foot .hint{ margin-left:auto; text-align:right; }
 
   /* references */
   .refs{ display:grid; grid-template-columns:repeat(auto-fill, minmax(76px, 1fr)); gap:8px;
@@ -192,8 +211,9 @@
   .brief > *{ position:relative; }
   #promptArea{ width:100%; min-height:118px; resize:vertical; border:1px solid var(--line-soft);
     background:var(--bg); border-radius:11px; padding:10px 11px; font-size:13.5px; line-height:1.65; }
-  .brief-foot{ display:flex; align-items:center; gap:8px; margin:8px 1px 12px; }
+  .brief-foot{ display:flex; align-items:center; gap:8px; margin:8px 1px 12px; flex-wrap:wrap; }
   .brief-foot .hint{ flex:1; min-width:0; line-height:1.4; }
+  .prompt-tools{ display:flex; align-items:center; gap:10px; flex:0 0 auto; }
   .link{ border:0; background:transparent; color:var(--gold); font-size:12px; font-weight:600;
     cursor:pointer; text-decoration:underline; text-underline-offset:2px; padding:0; white-space:nowrap; }
   .acts2{ display:flex; gap:8px; align-items:stretch; }
@@ -291,6 +311,9 @@
     align-items:center; padding:10px 14px calc(10px + env(safe-area-inset-bottom));
     background:var(--paper); border-top:1px solid var(--line);
     box-shadow:0 -8px 24px -20px rgba(0,0,0,.5); }
+  .countsel{ flex:0 0 auto; display:flex; align-items:center; gap:5px; }
+  .countsel select{ width:auto; padding:9px 6px; font-size:12.5px; font-weight:600;
+    border-radius:10px; background:var(--paper-2); }
   .bar-sum{ flex:1; min-width:0; font-size:11.5px; color:var(--muted); line-height:1.35;
     overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .bar-sum b{ color:var(--ink); font-weight:600; }
@@ -414,9 +437,54 @@
                 <select id="optRestore">
                   <option value="None">None (더 닮게)</option>
                   <option value="CodeFormer">CodeFormer (매끈하게)</option>
+                  <option value="off">적용 안 함 (원본 얼굴 유지)</option>
                 </select>
               </label>
             </div>
+            <details class="gmore" id="genMore">
+              <summary>엔진 세부 설정<span class="gsum" id="genSum">1024×1024 · CFG 6 · 28 steps</span></summary>
+              <div class="gset">
+                <label class="gfield">
+                  <span>해상도 · 비율</span>
+                  <select id="optSize">
+                    <option value="832x1216">세로 화보 832 × 1216 (전신 유리)</option>
+                    <option value="896x1152">세로 896 × 1152</option>
+                    <option value="768x1344">세로 길게 768 × 1344</option>
+                    <option value="1024x1024">정사각 1024 × 1024</option>
+                    <option value="1216x832">가로 1216 × 832</option>
+                    <option value="1152x896">가로 1152 × 896</option>
+                  </select>
+                </label>
+                <div class="grow2">
+                  <label class="gfield">
+                    <span>CFG Scale</span>
+                    <input type="number" id="optCfg" min="0" max="30" step="0.5" inputmode="decimal">
+                  </label>
+                  <label class="gfield">
+                    <span>Steps</span>
+                    <input type="number" id="optSteps" min="1" max="150" step="1" inputmode="numeric">
+                  </label>
+                </div>
+                <div class="grow2">
+                  <label class="gfield" id="distilledWrap">
+                    <span>Distilled CFG (Flux 전용)</span>
+                    <input type="number" id="optDistilled" min="0" max="30" step="0.5" inputmode="decimal">
+                  </label>
+                  <label class="gfield">
+                    <span>Seed (-1 = 랜덤)</span>
+                    <input type="number" id="optSeed" step="1" inputmode="numeric">
+                  </label>
+                </div>
+                <label class="gfield">
+                  <span>Negative Prompt</span>
+                  <textarea id="optNegative" rows="2" placeholder="비우면 네거티브 없이 생성합니다"></textarea>
+                </label>
+                <div class="gmore-foot">
+                  <button class="btn btn-sm" id="btnModelDefaults" type="button">모델 기본값</button>
+                  <span class="hint" id="genModelHint">SDXL 기준</span>
+                </div>
+              </div>
+            </details>
             <div class="gstatus" id="forgeStatus" title="눌러서 다시 확인">Forge 상태 확인 중…</div>
           </div>
 
@@ -436,7 +504,11 @@
             <textarea id="promptArea" rows="5" placeholder="옵션을 고르면 여기에 프롬프트가 완성돼요. 직접 고치거나 덧붙여도 됩니다."></textarea>
             <div class="brief-foot">
               <span class="hint" id="briefHint">옵션을 바꾸면 자동으로 다시 써요.</span>
-              <button class="link" id="btnReset" type="button" hidden>옵션대로</button>
+              <div class="prompt-tools">
+                <button class="link" id="btnPromptPaste" type="button">붙여넣기</button>
+                <button class="link" id="btnPromptClear" type="button">내용 삭제</button>
+                <button class="link" id="btnReset" type="button" hidden>옵션대로</button>
+              </div>
             </div>
             <div class="acts2">
               <button class="btn" id="btnSavePreset" type="button">현재 조합을 프리셋으로 저장</button>
@@ -475,6 +547,14 @@
 </div>
 
 <div class="bar">
+  <div class="countsel" title="같은 프롬프트로 몇 장 만들지">
+    <select id="optCount" aria-label="생성 장수">
+      <option value="1">1장</option><option value="2">2장</option>
+      <option value="3">3장</option><option value="4">4장</option>
+      <option value="5">5장</option><option value="6">6장</option>
+      <option value="7">7장</option><option value="8">8장</option>
+    </select>
+  </div>
   <div class="bar-sum" id="barSum">옵션을 고르면 프롬프트가 완성돼요.</div>
   <button class="generate" id="btnGenerateBar" type="button">생성 요청</button>
 </div>
@@ -499,7 +579,7 @@
     <div class="lb-meta">
       <span id="lbMeta"></span>
       <div class="lb-acts">
-        <button class="btn btn-sm" id="lbShare" type="button">공유</button>
+        <button class="btn btn-sm" id="lbShare" type="button">다운로드</button>
         <button class="btn btn-sm" id="lbCopy" type="button">프롬프트 복사</button>
         <button class="btn btn-sm" id="lbRemix" type="button">설정 불러오기</button>
       </div>
@@ -523,7 +603,7 @@
     <div class="lb-meta">
       <span id="rmSub"></span>
       <div class="lb-acts">
-        <button class="btn btn-sm" id="rmDownload" type="button">공유</button>
+        <button class="btn btn-sm" id="rmDownload" type="button">다운로드</button>
         <button class="btn btn-sm danger" id="rmDelete" type="button">삭제</button>
       </div>
     </div>
@@ -540,7 +620,19 @@
   var sel = {};            // { groupKey: [chipId, ...] }
   var locks = {};          // { groupKey: true }
   var refId = 'portrait';
-  var genCfg = { model:'sdxl', translator:'nim', restore:'None' };   // 생성 설정(로컬에 저장)
+
+  // 모델별 기본 생성값(백엔드 forge_client.PRESETS 와 같은 값). 모델을 바꾸면 이 값으로 맞춥니다.
+  var NEG_SDXL = 'lowres, blurry, jpeg artifacts, watermark, text, signature, '
+               + 'extra fingers, deformed hands, bad anatomy, worst quality';
+  var MODEL_DEFAULTS = {
+    sdxl: { width:1024, height:1024, cfg:6.0, steps:28, distilled:null, negative:NEG_SDXL,
+            hint:'SDXL 기준 · CFG 6 · 28 steps' },
+    flux: { width:1024, height:1024, cfg:1.0, steps:20, distilled:3.5, negative:'',
+            hint:'Flux 기준 · CFG 1 · Distilled 3.5 · 20 steps' }
+  };
+  var genCfg = { model:'sdxl', translator:'nim', restore:'None',   // 생성 설정(로컬에 저장)
+                 width:1024, height:1024, cfg:6.0, steps:28, distilled:null,
+                 seed:-1, negative:NEG_SDXL, count:1 };
   var manualText = null;   // 사용자가 직접 고친 프롬프트 (null이면 옵션에서 자동 조립)
   var editKey = null;      // 칩 편집 중인 카테고리
   var editingChip = null;  // { key, id }
@@ -670,35 +762,29 @@
     var ids = sel.subject || [];
     var picked = g.chips.filter(function(c){ return ids.indexOf(c.id) >= 0; });
     if (!picked.length) return '';
-    if (picked.length === 1 && picked[0].text === '김비서 (기본)') return '';
+    // 칩 제목('김비서 (기본)' 같은 라벨)은 이미지 모델에 의미가 없으니 상세 묘사(desc)만 넣습니다.
     return picked.map(function(c){
-      return c.desc ? (c.text + '(' + c.desc + ')') : c.text;
+      return ((c.desc || '').trim()) || c.text;
     }).join(' · ');
   }
   function buildPrompt(){
-    var subj = subjectPromptText(), bg = t('bg'), style = t('style'), color = t('color'), mat = t('material'),
-        pose = t('pose'), shot = t('shot'), mood = t('mood'), light = t('light'), tex = t('texture');
+    var subj = subjectPromptText(), shot = t('shot'), pose = t('pose'), style = t('style'),
+        color = t('color'), mat = t('material'), bg = t('bg'), mood = t('mood'),
+        light = t('light'), tex = t('texture');
+    // 순서: 구도 → 인물 → 포즈 → 의상 → 배경 → 표정/분위기 → 조명 → 질감/마감
     var bits = [];
-    if (!subj){
-      bits.push('김비서 화보.');
-    } else {
-      bits.push('인물 묘사는 ' + subj + '.');
-    }
-    if (bg) bits.push('배경은 ' + bg + '.');
+    if (shot) bits.push('구도는 ' + shot + '.');
+    bits.push(subj ? ('인물은 ' + subj + '.') : '김비서 화보.');
+    if (pose) bits.push('포즈는 ' + pose + '.');
     var outfit = [];
     if (style) outfit.push(style);
     if (color) outfit.push(color + ' 컬러');
     if (mat) outfit.push(mat + ' 소재');
     if (outfit.length) bits.push('의상은 ' + outfit.join(' · ') + '.');
-    if (pose) bits.push('포즈는 ' + pose + '.');
-    var frame = [];
-    if (shot) frame.push(shot);
-    if (mood) frame.push('표정 ' + mood);
-    if (frame.length) bits.push('샷은 ' + frame.join(', ') + '.');
-    var air = [];
-    if (light) air.push(light);
-    if (tex) air.push(tex);
-    if (air.length) bits.push('분위기는 ' + air.join(' · ') + '.');
+    if (bg) bits.push('배경은 ' + bg + '.');
+    if (mood) bits.push('표정과 분위기는 ' + mood + '.');
+    if (light) bits.push('조명은 ' + light + '.');
+    if (tex) bits.push('질감과 마감은 ' + tex + '.');
     bits.push('참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로.');
     return bits.join(' ');
   }
@@ -1071,50 +1157,41 @@
       .catch(function(){ toast('이름을 저장하지 못했어요.'); });
   }
 
-  function shareImage(imgEl, url, rawName){
+  function fileNameFor(url, rawName){
+    var base = String(rawName || 'photo-studio')
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .replace(/[^A-Za-z0-9._\-\uAC00-\uD7A3 ]/g, '_')
+      .trim() || 'photo-studio';
+    var m = String(url || '').match(/\.(jpe?g|png|webp)(?:\?.*)?$/i);
+    var ext = m ? m[1].toLowerCase() : '';
+    if (ext){
+      // 실제 파일 형식(URL 확장자)에 맞춥니다. 예: 참조 이름은 .png 인데 실제 파일은 .jpg
+      base = /\.(jpe?g|png|webp)$/i.test(base) ? base.replace(/\.[^.]+$/, '.' + ext) : (base + '.' + ext);
+    } else if (!/\.(jpe?g|png|webp)$/i.test(base)){
+      base += '.jpg';
+    }
+    return base;
+  }
+
+  // 웹 앱이므로 상세 화면은 '공유' 대신 실제 파일 다운로드입니다.
+  // 같은 주소(우리 서버)에서 온 이미지라 <a download> 로 원본 화질·원본 형식 그대로 내려받습니다.
+  function downloadImage(imgEl, url, rawName){
     if (!url) return;
-    var fname = (rawName || 'photo-studio').replace(/[^A-Za-z0-9._\-\uAC00-\uD7A3]/g, '_');
-    if (!/\.(jpg|jpeg|png|webp)$/i.test(fname)) fname += '.jpg';
-
-    function triggerShareBlob(blob){
-      var burl = URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      a.href = burl;
-      a.download = fname;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(function(){ URL.revokeObjectURL(burl); }, 2000);
-    }
-
-    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0){
-      try{
-        var cv = document.createElement('canvas');
-        cv.width = imgEl.naturalWidth;
-        cv.height = imgEl.naturalHeight;
-        var ctx = cv.getContext('2d');
-        ctx.drawImage(imgEl, 0, 0);
-        cv.toBlob(function(blob){
-          if (blob){
-            triggerShareBlob(blob);
-          } else {
-            fetch(url).then(function(res){ return res.blob(); }).then(triggerShareBlob)
-              .catch(function(){ toast('이미지를 내보내지 못했어요.'); });
-          }
-        }, 'image/jpeg', 0.95);
-        return;
-      }catch(e){}
-    }
-
-    fetch(url)
-      .then(function(res){ return res.blob(); })
-      .then(triggerShareBlob)
-      .catch(function(){ toast('이미지를 내보내지 못했어요.'); });
+    var fname = fileNameFor(url, rawName);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = fname;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('사진을 다운로드했어요.');
   }
 
   function downloadRef(r){
     if (!r || !r.url) return;
-    shareImage($('#rmImg'), r.url, r.file || r.label || 'ref-image');
+    downloadImage($('#rmImg'), r.url, r.file || r.label || 'ref-image');
   }
 
   function deleteRef(r){
@@ -1145,8 +1222,69 @@
   function renderBar(){
     var n = selCount();
     $('#barSum').textContent = n
-      ? (n + '개 옵션 · ' + refLabel())
+      ? (n + '개 옵션 · ' + refLabel() + (genCfg.count > 1 ? (' · ' + genCfg.count + '장') : ''))
       : '옵션을 고르면 프롬프트가 완성돼요.';
+  }
+
+  /* ══════════ 프롬프트 입력창 도구(내용 삭제 · 붙여넣기) ══════════ */
+  function setManualPrompt(text, focusIt){
+    var ta = $('#promptArea');
+    if (ta) ta.value = text;
+    manualText = text;
+    $('#btnReset').hidden = false;
+    $('#briefHint').textContent = '직접 고친 문장을 쓰는 중이에요.';
+    saveDraft();
+    if (focusIt && ta) ta.focus();
+  }
+
+  function clearPrompt(){
+    setManualPrompt('', true);
+    $('#briefHint').textContent = '비웠어요. 「옵션대로」를 누르면 자동 조합으로 돌아갑니다.';
+    toast('입력 내용을 지웠어요.');
+  }
+
+  function insertClipboardText(text){
+    var ta = $('#promptArea');
+    if (!ta) return;
+    var val = ta.value || '';
+    var start = val.length, end = val.length;
+    if (document.activeElement === ta && typeof ta.selectionStart === 'number'){
+      start = ta.selectionStart; end = ta.selectionEnd;
+    }
+    var glue = (start > 0 && !/\s$/.test(val.slice(0, start))) ? ' ' : '';
+    var next = val.slice(0, start) + glue + text + val.slice(end);
+    setManualPrompt(next, true);
+    try{
+      var caret = start + glue.length + text.length;
+      ta.setSelectionRange(caret, caret);
+    }catch(e){}
+    toast('붙여넣었어요.');
+  }
+
+  function focusPromptForManualPaste(message){
+    var ta = $('#promptArea');
+    if (ta){
+      ta.focus();
+      try{ ta.setSelectionRange(ta.value.length, ta.value.length); }catch(e){}
+    }
+    toast(message || '입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.');
+  }
+
+  function pastePrompt(){
+    // HTTP(공유기 주소)에서는 브라우저가 클립보드 읽기를 막습니다. 그때는 안내만 하고 포커스를 준다.
+    var canRead = (window.isSecureContext !== false) && navigator.clipboard
+                  && typeof navigator.clipboard.readText === 'function';
+    if (!canRead){
+      focusPromptForManualPaste('이 브라우저는 자동 붙여넣기를 막아 두었어요. 입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.');
+      return;
+    }
+    navigator.clipboard.readText().then(function(text){
+      var t = String(text || '');
+      if (!t.trim()){ focusPromptForManualPaste('클립보드가 비어 있어요.'); return; }
+      insertClipboardText(t);
+    }).catch(function(){
+      focusPromptForManualPaste('브라우저가 클립보드 읽기를 거절했어요. 입력창을 길게 눌러(또는 Ctrl+V) 붙여 넣어 주세요.');
+    });
   }
 
   /* ══════════════ 렌더: 프리셋 ══════════════ */
@@ -1166,7 +1304,9 @@
   function renderPresets(){
     var fhost = $('#presetFilters');
     fhost.textContent = '';
+    var hasExamples = D.presets.some(function(p){ return !p.saved; });
     var cats = ['전체'].concat(D.categories);
+    if (hasExamples) cats.push('예시');
     cats.forEach(function(c){
       var b = el('button', 'fchip' + (presetFilter === c ? ' on' : ''), c);
       b.type = 'button';
@@ -1177,12 +1317,19 @@
     var host = $('#presetList');
     host.textContent = '';
     var list = D.presets.filter(function(p){
+      if (presetFilter === '예시') return !p.saved;
+      if (!p.saved) return false;          // 예시는 '예시' 묶음에서만 보입니다
       return presetFilter === '전체' || p.category === presetFilter;
     });
     if (!list.length){
       var empty = el('div', 'emptybox');
-      empty.appendChild(el('b', null, '이 분류에는 아직 프리셋이 없어요'));
-      empty.appendChild(el('span', null, '스튜디오에서 옵션을 고른 뒤 「현재 조합 저장」을 눌러 보세요.'));
+      if (presetFilter === '예시'){
+        empty.appendChild(el('b', null, '예시 프리셋이 없어요'));
+        empty.appendChild(el('span', null, '처음 깔아 둔 예시가 남아 있지 않아요.'));
+      } else {
+        empty.appendChild(el('b', null, '아직 저장한 프리셋이 없어요'));
+        empty.appendChild(el('span', null, '스튜디오에서 옵션을 고른 뒤 「현재 조합을 프리셋으로 저장」을 누른 것만 여기에 쌓입니다.'));
+      }
       host.appendChild(empty);
       return;
     }
@@ -1199,6 +1346,7 @@
     card.appendChild(head);
 
     var meta = el('div', 'pmeta');
+    if (!p.saved) meta.appendChild(el('span', 'ptag', '예시'));
     shortSummary(p.options).slice(0, 4).forEach(function(s){
       meta.appendChild(el('span', 'ptag', s.text));
     });
@@ -1574,7 +1722,7 @@
       }
     };
     $('#lbShare').onclick = function(){
-      shareImage($('#lbImg'), g.image, (g.title || g.id || 'studio'));
+      downloadImage($('#lbImg'), g.image, (g.title || g.id || 'studio'));
     };
     $('#lbRemix').onclick = function(){
       closeLightbox();
@@ -1942,13 +2090,34 @@
       .replace(/"/g, '&quot;');
   }
 
+  function clampNum(v, lo, hi, fallback){
+    var n = Number(v);
+    if (!isFinite(n)) return fallback;
+    return Math.min(hi, Math.max(lo, n));
+  }
+
+  function modelDefaultsFor(model){
+    return MODEL_DEFAULTS[model] || MODEL_DEFAULTS.sdxl;
+  }
+
   function loadGenCfg(){
     try{
       var s = JSON.parse(localStorage.getItem('studio_gencfg') || 'null');
       if (s && typeof s === 'object'){
         if (s.model === 'flux' || s.model === 'sdxl') genCfg.model = s.model;
         if (['nim','gemini','none'].indexOf(s.translator) >= 0) genCfg.translator = s.translator;
-        if (['None','CodeFormer'].indexOf(s.restore) >= 0) genCfg.restore = s.restore;
+        if (['None','CodeFormer','off'].indexOf(s.restore) >= 0) genCfg.restore = s.restore;
+        var d = modelDefaultsFor(genCfg.model);
+        var w = Math.round(clampNum(s.width, 256, 2048, d.width));
+        var h = Math.round(clampNum(s.height, 256, 2048, d.height));
+        genCfg.width = w - (w % 8);
+        genCfg.height = h - (h % 8);
+        genCfg.cfg = clampNum(s.cfg, 0, 30, d.cfg);
+        genCfg.steps = Math.round(clampNum(s.steps, 1, 150, d.steps));
+        genCfg.distilled = (genCfg.model === 'flux') ? clampNum(s.distilled, 0, 30, d.distilled) : null;
+        if (typeof s.negative === 'string') genCfg.negative = s.negative;
+        genCfg.seed = Math.round(clampNum(s.seed, -1, 2147483647, -1));
+        genCfg.count = Math.round(clampNum(s.count, 1, 8, 1));
       }
     }catch(e){}
   }
@@ -1957,20 +2126,122 @@
     try{ localStorage.setItem('studio_gencfg', JSON.stringify(genCfg)); }catch(e){}
   }
 
+  function updateGenSummary(){
+    var sum = $('#genSum');
+    if (sum){
+      sum.textContent = genCfg.width + '×' + genCfg.height + ' · CFG ' + genCfg.cfg
+        + ' · ' + genCfg.steps + ' steps' + (genCfg.count > 1 ? (' · ' + genCfg.count + '장') : '');
+    }
+    var hint = $('#genModelHint');
+    if (hint) hint.textContent = modelDefaultsFor(genCfg.model).hint;
+    var dw = $('#distilledWrap');
+    if (dw) dw.style.opacity = (genCfg.model === 'flux') ? '1' : '.45';
+  }
+
   function applyGenCfgToInputs(){
-    var m = $('#optModel'), t = $('#optTranslator'), r = $('#optRestore');
+    var m = $('#optModel'), tr = $('#optTranslator'), r = $('#optRestore');
     if (m) m.value = genCfg.model;
-    if (t) t.value = genCfg.translator;
+    if (tr) tr.value = genCfg.translator;
     if (r) r.value = genCfg.restore;
+
+    var size = $('#optSize');
+    if (size){
+      var want = genCfg.width + 'x' + genCfg.height;
+      var has = Array.prototype.some.call(size.options, function(o){ return o.value === want; });
+      if (!has){
+        var opt = document.createElement('option');
+        opt.value = want;
+        opt.textContent = '직접 지정 ' + genCfg.width + ' × ' + genCfg.height;
+        size.insertBefore(opt, size.firstChild);
+      }
+      size.value = want;
+    }
+
+    var cfg = $('#optCfg'), st = $('#optSteps'), di = $('#optDistilled'), sd = $('#optSeed'),
+        ng = $('#optNegative'), ct = $('#optCount');
+    if (cfg) cfg.value = genCfg.cfg;
+    if (st) st.value = genCfg.steps;
+    if (di) di.value = (genCfg.distilled === null || genCfg.distilled === undefined) ? '' : genCfg.distilled;
+    if (sd) sd.value = genCfg.seed;
+    if (ng) ng.value = genCfg.negative || '';
+    if (ct) ct.value = String(genCfg.count);
+    updateGenSummary();
+    renderBar();
+  }
+
+  // 모델을 바꿀 때 그 모델에 맞는 CFG·Distilled·Steps 로 맞춥니다(네거티브는 직접 고친 값이 아니면 교체).
+  function applyModelDefaults(keepRatio){
+    var d = modelDefaultsFor(genCfg.model);
+    genCfg.cfg = d.cfg;
+    genCfg.steps = d.steps;
+    genCfg.distilled = (genCfg.model === 'flux') ? d.distilled : null;
+    var known = Object.keys(MODEL_DEFAULTS).map(function(k){ return MODEL_DEFAULTS[k].negative; });
+    if (!genCfg.negative || known.indexOf(genCfg.negative) >= 0) genCfg.negative = d.negative;
+    if (!keepRatio && (!genCfg.width || !genCfg.height)){
+      genCfg.width = d.width; genCfg.height = d.height;
+    }
   }
 
   function bindGenInputs(){
-    [['#optModel','model'], ['#optTranslator','translator'], ['#optRestore','restore']]
-      .forEach(function(pair){
-        var node = $(pair[0]);
-        if (!node) return;
-        node.onchange = function(){ genCfg[pair[1]] = node.value; saveGenCfg(); };
-      });
+    var model = $('#optModel');
+    if (model) model.onchange = function(){
+      genCfg.model = model.value;
+      applyModelDefaults(true);
+      saveGenCfg(); applyGenCfgToInputs();
+      toast(modelDefaultsFor(genCfg.model).hint + ' 로 맞췄어요.');
+    };
+    var tr = $('#optTranslator');
+    if (tr) tr.onchange = function(){ genCfg.translator = tr.value; saveGenCfg(); };
+    var rs = $('#optRestore');
+    if (rs) rs.onchange = function(){ genCfg.restore = rs.value; saveGenCfg(); };
+
+    var size = $('#optSize');
+    if (size) size.onchange = function(){
+      var parts = String(size.value).split('x');
+      genCfg.width = parseInt(parts[0], 10) || genCfg.width;
+      genCfg.height = parseInt(parts[1], 10) || genCfg.height;
+      saveGenCfg(); updateGenSummary();
+    };
+    var cfg = $('#optCfg');
+    if (cfg) cfg.onchange = function(){
+      genCfg.cfg = clampNum(cfg.value, 0, 30, genCfg.cfg); cfg.value = genCfg.cfg;
+      saveGenCfg(); updateGenSummary();
+    };
+    var steps = $('#optSteps');
+    if (steps) steps.onchange = function(){
+      genCfg.steps = Math.round(clampNum(steps.value, 1, 150, genCfg.steps)); steps.value = genCfg.steps;
+      saveGenCfg(); updateGenSummary();
+    };
+    var dist = $('#optDistilled');
+    if (dist) dist.onchange = function(){
+      var fallback = (genCfg.distilled === null || genCfg.distilled === undefined)
+        ? MODEL_DEFAULTS.flux.distilled : genCfg.distilled;
+      genCfg.distilled = (dist.value === '') ? null : clampNum(dist.value, 0, 30, fallback);
+      dist.value = (genCfg.distilled === null) ? '' : genCfg.distilled;
+      saveGenCfg();
+    };
+    var seed = $('#optSeed');
+    if (seed) seed.onchange = function(){
+      genCfg.seed = Math.round(clampNum(seed.value, -1, 2147483647, -1)); seed.value = genCfg.seed;
+      saveGenCfg();
+    };
+    var neg = $('#optNegative');
+    if (neg) neg.oninput = function(){ genCfg.negative = neg.value; saveGenCfg(); };
+    var count = $('#optCount');
+    if (count) count.onchange = function(){
+      genCfg.count = Math.round(clampNum(count.value, 1, 8, 1));
+      count.value = String(genCfg.count);
+      saveGenCfg(); updateGenSummary(); renderBar();
+    };
+    var back = $('#btnModelDefaults');
+    if (back) back.onclick = function(){
+      var d = modelDefaultsFor(genCfg.model);
+      genCfg.cfg = d.cfg; genCfg.steps = d.steps;
+      genCfg.distilled = (genCfg.model === 'flux') ? d.distilled : null;
+      genCfg.negative = d.negative; genCfg.seed = -1;
+      saveGenCfg(); applyGenCfgToInputs();
+      toast('모델 기본값으로 되돌렸어요.');
+    };
     var box = $('#forgeStatus');
     if (box) box.onclick = refreshForgeStatus;
   }
@@ -2011,29 +2282,51 @@
     var req = currentRequest();
     var btn = $('#btnGenerateBar');
     if (btn && btn.disabled) return;
+    var count = Math.round(clampNum(genCfg.count, 1, 8, 1));
     if (btn){ btn.disabled = true; btn.textContent = '요청 중…'; }
+
+    var body = {
+      client_id: clientId,
+      options: req.options,
+      prompt: req.prompt,
+      ref: req.ref,
+      model_type: genCfg.model,
+      translator: genCfg.translator,
+      restore_face: genCfg.restore,
+      width: genCfg.width,
+      height: genCfg.height,
+      cfg_scale: genCfg.cfg,
+      steps: genCfg.steps,
+      seed: genCfg.seed,
+      negative: genCfg.negative || '',
+      count: count
+    };
+    // Distilled CFG 는 Flux 전용 필드입니다(SDXL 요청에는 넣지 않음).
+    if (genCfg.model === 'flux' && genCfg.distilled !== null && genCfg.distilled !== undefined){
+      body.distilled_cfg_scale = genCfg.distilled;
+    }
 
     fetch('api/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        client_id: clientId,
-        options: req.options,
-        prompt: req.prompt,
-        ref: req.ref,
-        model_type: genCfg.model,
-        translator: genCfg.translator,
-        restore_face: genCfg.restore
-      })
+      body: JSON.stringify(body)
     }).then(function(r){ return r.json(); }).then(function(j){
       if (!j || !j.ok || !j.item) throw new Error((j && j.error) || '생성 요청을 받지 못했어요.');
-      D.gallery = [j.item].concat(D.gallery.filter(function(x){ return x.id !== j.item.id; }));
-      D.galleryTotal = D.gallery.length;
+      var items = (j.items && j.items.length) ? j.items : [j.item];
+      var fresh = {};
+      items.forEach(function(it){ fresh[it.id] = true; });
+      D.gallery = items.concat(D.gallery.filter(function(x){ return !fresh[x.id]; }));
+      D.galleryTotal = (D.galleryTotal || 0) + items.length;
       pollStartAt = Date.now();
-      pollForceUntil = pollStartAt + MAX_POLL_MS;
+      // 장수가 늘어난 만큼 자동 갱신(폴링) 시간도 늘립니다.
+      pollForceUntil = pollStartAt + MAX_POLL_MS + (items.length - 1) * POLL_PER_IMAGE_MS;
+      galleryFilter = 'all';        // 필터가 걸려 있으면 새 카드가 안 보일 수 있어 풀어 준다
       switchTab('gallery');
       renderGallery();
+      scrollTopNow();
       syncPoll();
-      toast('생성을 시작했어요. 끝나면 이 카드가 사진으로 바뀝니다.');
+      toast(items.length > 1
+        ? ('생성을 시작했어요. ' + items.length + '장이 차례로 갤러리에 채워집니다.')
+        : '생성을 시작했어요. 끝나면 이 카드가 사진으로 바뀝니다.');
     }).catch(function(e){
       toast((e && e.message) ? String(e.message).slice(0, 120)
                              : '생성 요청을 보내지 못했어요. 서버가 켜져 있는지 확인해 주세요.');
@@ -2047,6 +2340,7 @@
   var pollStartAt = 0;
   var pollForceUntil = 0;
   var MAX_POLL_MS = 600000;   // 로컬 생성은 첫 모델 로딩까지 몇 분 걸릴 수 있다
+  var POLL_PER_IMAGE_MS = 240000;   // 여러 장을 요청하면 장마다 이만큼 더 기다린다
 
   function isFreshActive(g){
     if (!g || (g.status !== 'pending' && g.status !== 'generating')) return false;
@@ -2079,7 +2373,10 @@
   function pollRefresh(){
     if ($('.editbox') || editingChip || addingKey || editKey || galleryEditId) return;
     if (!$('#lightbox').hidden) return;
-    if (pollStartAt && (Date.now() - pollStartAt > MAX_POLL_MS)){
+    // 장수(1~8장)에 맞춰 늘어난 기다림 시간까지는 계속 확인한다.
+    var pollWindow = (pollForceUntil && pollStartAt)
+      ? Math.max(MAX_POLL_MS, pollForceUntil - pollStartAt) : MAX_POLL_MS;
+    if (pollStartAt && (Date.now() - pollStartAt > pollWindow)){
       clearInterval(pollTimer);
       pollTimer = null;
       pollForceUntil = 0;
@@ -2220,7 +2517,14 @@
   }
 
   /* ══════════════ 탭 / 토스트 ══════════════ */
+  function scrollTopNow(){
+    try{ window.scrollTo(0, 0); }catch(e){}
+    if (document.documentElement) document.documentElement.scrollTop = 0;
+    if (document.body) document.body.scrollTop = 0;
+  }
+
   function switchTab(name){
+    var changed = (tab !== name);
     tab = name;
     try{ sessionStorage.setItem('studio_active_tab', name); }catch(e){}
     $$('.tab').forEach(function(b){
@@ -2233,6 +2537,8 @@
     $('#view-gallery').hidden = name !== 'gallery';
     if (name === 'presets') renderPresets();
     if (name === 'gallery') renderGallery();
+    // 탭을 옮기면 항상 그 탭의 처음부터 보여 줍니다(갤러리가 아래에서 열리는 문제).
+    if (changed) scrollTopNow();
   }
 
   function toast(msg){
@@ -2283,6 +2589,9 @@
       saveDraft(); renderPrompt();
       toast('옵션대로 다시 만들었어요.');
     };
+
+    $('#btnPromptClear').onclick = clearPrompt;
+    $('#btnPromptPaste').onclick = pastePrompt;
 
     $('#promptArea').addEventListener('input', function(){
       manualText = $('#promptArea').value;

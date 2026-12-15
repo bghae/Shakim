@@ -301,6 +301,255 @@ class GenerationTest(unittest.TestCase):
         args = self.server.payloads[-1]["alwayson_scripts"]["reactor"]["args"]
         self.assertEqual(args[0], PNG_B64)
 
+    # ------------------------------------------------------------------
+    # 5. ReActor '적용 안 함(off)'
+    # ------------------------------------------------------------------
+    def test_reactor_off_skips_alwayson_scripts(self):
+        gid = self._generate(restore_face="off",
+                             ref={"id": "portrait", "label": "기준 초상화",
+                                  "url": "assets/ref-portrait.jpg"})
+        item = self._wait(gid)
+        self.assertEqual(item["status"], "done", item.get("memo"))
+        payload = self.server.payloads[-1]
+        self.assertNotIn("alwayson_scripts", payload)
+        self.assertIn("적용 안 함", item["memo"])
+
+    def test_reactor_off_keeps_restore_face_setting(self):
+        settings = studio_app._generation_settings({"restore_face": "off"})
+        self.assertEqual(settings["restore_face"], "off")
+        settings = studio_app._generation_settings({"restore_face": "이상한값"})
+        self.assertIn(settings["restore_face"], ("None", "CodeFormer"))
+
+    # ------------------------------------------------------------------
+    # 6. 엔진 생성 옵션(해상도·CFG·Steps·Seed·Negative)
+    # ------------------------------------------------------------------
+    def test_engine_params_are_forwarded_to_forge(self):
+        gid = self._generate(width=832, height=1216, cfg_scale=7.5, steps=34,
+                             seed=777, negative="blurry, low quality")
+        item = self._wait(gid)
+        self.assertEqual(item["status"], "done", item.get("memo"))
+        payload = self.server.payloads[-1]
+        self.assertEqual((payload["width"], payload["height"]), (832, 1216))
+        self.assertEqual(payload["cfg_scale"], 7.5)
+        self.assertEqual(payload["steps"], 34)
+        self.assertEqual(payload["seed"], 777)
+        self.assertEqual(payload["negative_prompt"], "blurry, low quality")
+        self.assertIn("832x1216", item["memo"])
+
+    def test_sdxl_never_sends_distilled_cfg(self):
+        gid = self._generate(distilled_cfg_scale=5.0)
+        self._wait(gid)
+        self.assertNotIn("distilled_cfg_scale", self.server.payloads[-1])
+
+    def test_flux_distilled_cfg_override(self):
+        gid = self._generate(model_type="flux", distilled_cfg_scale=4.0, cfg_scale=1.2,
+                             steps=16, width=832, height=1216, negative="")
+        self._wait(gid)
+        payload = self.server.payloads[-1]
+        self.assertEqual(payload["distilled_cfg_scale"], 4.0)
+        self.assertEqual(payload["cfg_scale"], 1.2)
+        self.assertEqual(payload["steps"], 16)
+        self.assertEqual(payload["negative_prompt"], "")
+
+    def test_engine_defaults_per_model(self):
+        sdxl = studio_app._generation_settings({"model_type": "sdxl"})
+        self.assertEqual((sdxl["steps"], sdxl["cfg_scale"]), (28, 6.0))
+        self.assertIsNone(sdxl["distilled_cfg_scale"])
+        self.assertIn("lowres", sdxl["negative"])
+        flux = studio_app._generation_settings({"model_type": "flux"})
+        self.assertEqual((flux["steps"], flux["cfg_scale"], flux["distilled_cfg_scale"]), (20, 1.0, 3.5))
+        self.assertEqual(flux["negative"], "")
+
+    def test_engine_params_are_clamped(self):
+        settings = studio_app._generation_settings({
+            "width": 5000, "height": 100, "steps": 999, "cfg_scale": -3,
+            "count": 99, "seed": "abc"})
+        self.assertEqual(settings["width"], 2048)
+        self.assertEqual(settings["height"], 256)
+        self.assertEqual(settings["steps"], 150)
+        self.assertEqual(settings["cfg_scale"], 0.0)
+        self.assertEqual(settings["count"], 8)
+        self.assertEqual(settings["seed"], -1)
+        self.assertEqual(settings["width"] % 8, 0)
+        self.assertEqual(studio_app._generation_settings({"count": 0})["count"], 1)
+
+    # ------------------------------------------------------------------
+    # 9. 한 번에 여러 장(count)
+    # ------------------------------------------------------------------
+    def test_batch_count_makes_separate_cards_with_one_translation(self):
+        before = self.server.nim_calls[:]
+        data = self.client.post("/api/generate", json={
+            "options": {}, "prompt": "배치 테스트", "ref": {"id": "none"},
+            "model_type": "sdxl", "translator": "nim", "restore_face": "None",
+            "seed": 500, "count": 3,
+        }).get_json()
+        self.assertTrue(data["ok"], data)
+        self.assertEqual(len(data["items"]), 3)
+        self.assertEqual(len({it["id"] for it in data["items"]}), 3)
+        self.assertTrue(all(it["status"] == "generating" for it in data["items"]))
+        self.assertEqual(data["settings"]["count"], 3)
+        for idx, it in enumerate(data["items"], start=1):
+            self.assertIn("(%d/3)" % idx, it["title"])
+
+        finished = [self._wait(it["id"]) for it in data["items"]]
+        self.assertTrue(all(f["status"] == "done" for f in finished), finished)
+        self.assertEqual(len(self.server.payloads), 3)
+        self.assertEqual([p["seed"] for p in self.server.payloads], [500, 501, 502])
+        self.assertEqual(len(self.server.nim_calls) - len(before), 1)   # 번역은 1회만
+        self.assertTrue(all(f["image"] for f in finished))
+
+    def test_batch_random_seed_stays_minus_one(self):
+        data = self.client.post("/api/generate", json={
+            "options": {}, "prompt": "랜덤 배치", "ref": {"id": "none"},
+            "model_type": "sdxl", "translator": "none", "seed": -1, "count": 2,
+        }).get_json()
+        self.assertEqual(len(data["items"]), 2)
+        for it in data["items"]:
+            self._wait(it["id"])
+        self.assertEqual([p["seed"] for p in self.server.payloads[-2:]], [-1, -1])
+
+    # ------------------------------------------------------------------
+    # 8. 프리셋은 '저장'할 때만 목록에 추가
+    # ------------------------------------------------------------------
+    def test_seed_presets_are_examples_not_saved(self):
+        """첫 실행에 깔리는 예시 6개는 '저장된 프리셋'이 아니라 '예시(saved=0)'여야 한다."""
+        old_path = studio_app.DB_PATH
+        studio_app.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="lps-seed-"), "studio.db")
+        try:
+            studio_app.init_db()
+            conn = studio_app.db()
+            try:
+                studio_app.seed(conn)
+                rows = conn.execute("SELECT id, saved FROM presets ORDER BY sort").fetchall()
+                self.assertEqual([r["id"] for r in rows],
+                                 ["p_01", "p_02", "p_03", "p_04", "p_05", "p_06"])
+                self.assertTrue(all(r["saved"] == 0 for r in rows), [(r["id"], r["saved"]) for r in rows])
+                # 저장 버튼을 누르기 전에는 saved 목록이 비어 있다
+                self.assertEqual(self.client.get("/api/presets?saved=1").get_json()["items"], [])
+                self.assertEqual(len(self.client.get("/api/presets?saved=0").get_json()["items"]), 6)
+            finally:
+                conn.close()
+        finally:
+            studio_app.DB_PATH = old_path
+
+    def test_generate_never_adds_a_preset(self):
+        before = [p["id"] for p in self.client.get("/api/presets").get_json()["items"]]
+        gid = self._generate()
+        self._wait(gid)
+        after = [p["id"] for p in self.client.get("/api/presets").get_json()["items"]]
+        self.assertEqual(before, after)
+
+    def test_preset_appears_only_after_explicit_save(self):
+        created = self.client.post("/api/presets", json={
+            "name": "테스트 저장 프리셋", "category": "내 프리셋",
+            "options": {"bg": ["bg-03"], "shot": ["shot-02"]},
+        }).get_json()
+        self.assertTrue(created["ok"], created)
+        self.assertTrue(created["item"]["saved"])
+        saved_ids = [p["id"] for p in self.client.get("/api/presets?saved=1").get_json()["items"]]
+        self.assertIn(created["item"]["id"], saved_ids)
+        examples = self.client.get("/api/presets?saved=0").get_json()["items"]
+        self.assertNotIn(created["item"]["id"], [p["id"] for p in examples])
+        # 생성 요청을 해도 저장된 프리셋 목록은 그대로
+        gid = self._generate()
+        self._wait(gid)
+        saved_after = [p["id"] for p in self.client.get("/api/presets?saved=1").get_json()["items"]]
+        self.assertEqual(saved_ids, saved_after)
+
+    def test_editing_an_example_preset_marks_it_saved(self):
+        examples = self.client.get("/api/presets?saved=0").get_json()["items"]
+        if not examples:
+            self.skipTest("예시 프리셋이 없습니다")
+        pid = examples[-1]["id"]          # p_01 은 다른 테스트가 먼저 고칠 수 있어 끝에서 고른다
+        updated = self.client.post("/api/presets/%s" % pid, json={"name": "내가 고친 예시"}).get_json()
+        self.assertTrue(updated["ok"], updated)
+        self.assertTrue(updated["item"]["saved"])
+
+    # ------------------------------------------------------------------
+    # NIM_MAX_TOKENS 환경변수
+    # ------------------------------------------------------------------
+    def test_nim_max_tokens_env_override(self):
+        old = os.environ.get("NIM_MAX_TOKENS")
+        os.environ["NIM_MAX_TOKENS"] = "10240"
+        try:
+            self.assertEqual(translator.nim_max_tokens(), 10240)
+            gid = self._generate()
+            self._wait(gid)
+            self.assertEqual(self.server.nim_calls[-1]["max_tokens"], 10240)
+        finally:
+            if old is None:
+                os.environ.pop("NIM_MAX_TOKENS", None)
+            else:
+                os.environ["NIM_MAX_TOKENS"] = old
+
+    def test_nim_max_tokens_falls_back_on_bad_value(self):
+        old = os.environ.get("NIM_MAX_TOKENS")
+        try:
+            os.environ["NIM_MAX_TOKENS"] = "abc"
+            self.assertEqual(translator.nim_max_tokens(), translator.NIM_DEFAULT_MAX_TOKENS)
+            os.environ["NIM_MAX_TOKENS"] = "0"
+            self.assertEqual(translator.nim_max_tokens(), translator.NIM_DEFAULT_MAX_TOKENS)
+            os.environ.pop("NIM_MAX_TOKENS", None)
+            self.assertEqual(translator.nim_max_tokens(), translator.NIM_DEFAULT_MAX_TOKENS)
+        finally:
+            if old is None:
+                os.environ.pop("NIM_MAX_TOKENS", None)
+            else:
+                os.environ["NIM_MAX_TOKENS"] = old
+
+
+class CatalogAndPromptTest(unittest.TestCase):
+    """2·3번 — 칩 그룹 순서와 인물 묘사(desc) 사용."""
+
+    def test_default_catalog_follows_prompt_order(self):
+        keys = [g["key"] for g in studio_app.DEFAULT_CATALOG_IDS]
+        self.assertEqual(keys, studio_app.CATALOG_ORDER)
+        self.assertEqual(keys[:3], ["shot", "subject", "pose"])
+
+    def test_assemble_puts_shot_first_and_uses_desc(self):
+        cat = studio_app.DEFAULT_CATALOG_IDS
+        text = studio_app.assemble(
+            {"subject": ["subject-01"], "shot": ["shot-05"], "bg": ["bg-03"],
+             "pose": ["pose-01"]}, cat)
+        self.assertTrue(text.startswith("구도는 눈높이 전신."), text)
+        self.assertIn("긴 흑갈색 웨이브 머리", text)      # 인물 묘사(desc)
+        self.assertNotIn("김비서 (기본)", text)          # 제목(text)은 넣지 않는다
+        self.assertLess(text.index("구도는"), text.index("인물은"))
+        self.assertLess(text.index("인물은"), text.index("포즈는"))
+        self.assertLess(text.index("포즈는"), text.index("배경은"))
+        self.assertTrue(text.endswith("참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로."))
+
+    def test_old_catalog_is_reordered_in_place(self):
+        old_order = ("subject", "bg", "style", "color", "material",
+                     "pose", "shot", "mood", "light", "texture")
+        by_key = {g["key"]: g for g in studio_app.DEFAULT_CATALOG_IDS}
+        old_cat = []
+        for i, key in enumerate(old_order):
+            group = dict(by_key[key])
+            group["order"] = i
+            old_cat.append(group)
+        conn = studio_app.db()
+        try:
+            studio_app.jset(conn, "catalog", old_cat)
+            conn.commit()
+            got = studio_app.catalog(conn)
+            self.assertEqual([g["key"] for g in got][:3], ["shot", "subject", "pose"])
+            self.assertEqual([g["key"] for g in got], studio_app.CATALOG_ORDER)
+            # 두 번째 읽기에서도 순서가 유지된다(저장됨)
+            again = studio_app.catalog(studio_app.db())
+            self.assertEqual([g["key"] for g in again], studio_app.CATALOG_ORDER)
+        finally:
+            conn.close()
+
+    def test_unknown_group_is_kept_after_known_ones(self):
+        by_key = {g["key"]: g for g in studio_app.DEFAULT_CATALOG_IDS}
+        cat = [dict(by_key["bg"]), dict(by_key["subject"]),
+               {"key": "mygroup", "label": "내 그룹", "hint": "", "order": 2,
+                "chips": [{"id": "mygroup-01", "text": "테스트"}]}]
+        ordered = studio_app._ordered_groups(cat)
+        self.assertEqual([g["key"] for g in ordered], ["subject", "bg", "mygroup"])
+        self.assertEqual([g["order"] for g in ordered], [0, 1, 2])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

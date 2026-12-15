@@ -106,7 +106,13 @@ def now_iso():
 
 # ---------------------------------------------------------------- 기본 카탈로그
 
+# 칩 그룹의 순서는 곧 프롬프트 문장의 순서입니다. 이미지 모델(특히 앞단 단어 가중치)은
+# 문장 앞쪽 단어를 더 강하게 반영하므로, 구도(샷) → 인물 → 포즈 → 의상 → 배경 → 표정/분위기
+# → 시간/조명 → 질감/스타일 순으로 둡니다. (CATALOG_ORDER 와 같은 순서)
 DEFAULT_CATALOG = [
+    {"key": "shot", "label": "구도 · 샷", "hint": "프레임", "chips": [
+        "클로즈업", "상반신(바스트)", "허리 위(웨이스트)", "무릎 위(니 샷)",
+        "눈높이 전신", "4컷 콜라주"]},
     {"key": "subject", "label": "대상 인물", "hint": "누구를", "chips": [
         {"text": "김비서 (기본)", "desc": "긴 흑갈색 웨이브 머리의 20대 중반 한국인 여성, 맑고 생기 있는 눈매와 자연스러운 매력"},
         {"text": "청순 단발", "desc": "어깨선 단발머리에 투명한 피부, 순수하고 부드러운 인상의 20대 초반 한국인 여성"},
@@ -114,9 +120,9 @@ DEFAULT_CATALOG = [
         {"text": "발랄한 캐주얼 걸", "desc": "자연스러운 레이어드 헤어와 상큼한 눈웃음, 건강하고 활기찬 분위기의 20대 대학생 여성"},
         {"text": "이국적 모델", "desc": "입체적인 이목구비와 깊은 눈빛, 혼혈 감성의 세련된 패션 모델 분위기 여성"},
         {"text": "단아한 동양미", "desc": "차분한 긴 생머리와 고운 턱선, 단아하고 우아한 고전적 동양미를 지닌 한국 여성"}]},
-    {"key": "bg", "label": "배경 · 장소", "hint": "어디서", "chips": [
-        "집·침실", "거실 소파", "카페 창가", "호텔 테라스",
-        "해변·리조트", "야외 수영장", "도심 거리", "단색 스튜디오"]},
+    {"key": "pose", "label": "포즈 · 동작", "hint": "어떻게", "chips": [
+        "자연스러운 정면", "살짝 돌린 시선", "뒤돌아보기", "앉아서 기대기",
+        "걷는 스냅", "턱 괴고 웃기", "선베드 휴식", "기지개·스트레칭"]},
     {"key": "style", "label": "의상 스타일", "hint": "무엇을 입고", "chips": [
         "모닝 셔츠", "홈웨어·니트", "시스루 블라우스", "애슬레저·레깅스",
         "캐주얼 데일리", "오피스·블레이저", "원피스·드레스", "수영복·비치웨어"]},
@@ -126,12 +132,9 @@ DEFAULT_CATALOG = [
     {"key": "material", "label": "소재 · 느낌", "hint": "촉감", "chips": [
         "하늘거리는 시스루", "포근한 니트", "바디 핏", "루즈·오버핏",
         "실크·새틴", "깊이 파인 라인"]},
-    {"key": "pose", "label": "포즈 · 동작", "hint": "어떻게", "chips": [
-        "자연스러운 정면", "살짝 돌린 시선", "뒤돌아보기", "앉아서 기대기",
-        "걷는 스냅", "턱 괴고 웃기", "선베드 휴식", "기지개·스트레칭"]},
-    {"key": "shot", "label": "구도 · 샷", "hint": "프레임", "chips": [
-        "클로즈업", "상반신(바스트)", "허리 위(웨이스트)", "무릎 위(니 샷)",
-        "눈높이 전신", "4컷 콜라주"]},
+    {"key": "bg", "label": "배경 · 장소", "hint": "어디서", "chips": [
+        "집·침실", "거실 소파", "카페 창가", "호텔 테라스",
+        "해변·리조트", "야외 수영장", "도심 거리", "단색 스튜디오"]},
     {"key": "mood", "label": "표정 · 분위기", "hint": "표정", "chips": [
         "밝고 생기 있는 미소", "시크한 무드", "장난기 있는 미소", "나른·몽환적",
         "청순·자연스러움", "당당·섹시함", "차분한 집중"]},
@@ -144,6 +147,10 @@ DEFAULT_CATALOG = [
 ]
 
 PRESET_CATEGORIES = ["데일리 룩", "실내·홈", "휴양·수영장", "화보·무드", "내 프리셋"]
+
+# 화면 칩 그룹과 프롬프트의 정렬 기준. 목록에 없는 그룹(사용자가 만든 것)은 뒤에 원래 순서대로 붙습니다.
+CATALOG_ORDER = ["shot", "subject", "pose", "style", "color", "material",
+                 "bg", "mood", "light", "texture"]
 
 BUILTIN_REFS = [
     {"id": "none", "label": "참조 없음", "sub": "텍스트 전용", "url": None,
@@ -198,8 +205,30 @@ def _ids(catalog, key, texts):
     return out
 
 
+def _ordered_groups(cat):
+    """칩 그룹을 CATALOG_ORDER 순서로 정리한 새 리스트를 돌려줍니다(모르는 그룹은 뒤에)."""
+    rank = {key: i for i, key in enumerate(CATALOG_ORDER)}
+    tail = len(rank)
+    indexed = list(enumerate(cat or []))
+    indexed.sort(key=lambda pair: (rank.get((pair[1] or {}).get("key"), tail), pair[0]))
+    out = []
+    for new_order, (_orig, group) in enumerate(indexed):
+        g = dict(group or {})
+        g["order"] = new_order
+        out.append(g)
+    return out
+
+
+def _same_group_order(a, b):
+    return [g.get("key") for g in (a or [])] == [g.get("key") for g in (b or [])]
+
+
 def assemble(options, catalog):
-    """선택된 칩으로 최종 프롬프트 문장을 만든다(페이지의 buildPrompt와 같은 규칙)."""
+    """선택된 칩으로 최종 프롬프트 문장을 만든다(페이지의 buildPrompt와 같은 규칙).
+
+    순서는 구도(샷) → 인물 묘사 → 포즈 → 의상 → 배경 → 표정/분위기 → 조명 → 질감/마감.
+    인물 칩은 제목(text)이 아니라 상세 묘사(desc)를 넣습니다.
+    """
     def texts(key):
         ids = options.get(key) or []
         g = next((x for x in catalog if x["key"] == key), None)
@@ -217,34 +246,31 @@ def assemble(options, catalog):
         picked = [c for c in g["chips"] if c["id"] in wanted]
         if not picked:
             return ""
-        if len(picked) == 1 and picked[0]["text"] == "김비서 (기본)":
-            return ""
-        parts = []
-        for c in picked:
-            parts.append("%s(%s)" % (c["text"], c["desc"]) if c.get("desc") else c["text"])
+        # 칩 제목('김비서 (기본)' 같은 라벨)은 프롬프트에 의미가 없으므로 묘사(desc)만 씁니다.
+        parts = [(c.get("desc") or "").strip() or c["text"] for c in picked]
         return " · ".join(parts)
 
     t = {k: " · ".join(texts(k)) for k in
-         ("bg", "style", "color", "material", "pose", "shot", "mood", "light", "texture")}
+         ("shot", "pose", "style", "color", "material", "bg", "mood", "light", "texture")}
     subj = subject_text()
-    if not subj:
-        bits = ["김비서 화보."]
-    else:
-        bits = ["인물 묘사는 %s." % subj]
-    if t["bg"]:
-        bits.append("배경은 %s." % t["bg"])
+    bits = []
+    if t["shot"]:
+        bits.append("구도는 %s." % t["shot"])
+    bits.append("인물은 %s." % subj if subj else "김비서 화보.")
+    if t["pose"]:
+        bits.append("포즈는 %s." % t["pose"])
     outfit = [x for x in [t["style"], (t["color"] + " 컬러") if t["color"] else "",
                           (t["material"] + " 소재") if t["material"] else ""] if x]
     if outfit:
         bits.append("의상은 %s." % " · ".join(outfit))
-    if t["pose"]:
-        bits.append("포즈는 %s." % t["pose"])
-    frame = [x for x in [t["shot"], ("표정 " + t["mood"]) if t["mood"] else ""] if x]
-    if frame:
-        bits.append("샷은 %s." % ", ".join(frame))
-    air = [x for x in [t["light"], t["texture"]] if x]
-    if air:
-        bits.append("분위기는 %s." % " · ".join(air))
+    if t["bg"]:
+        bits.append("배경은 %s." % t["bg"])
+    if t["mood"]:
+        bits.append("표정과 분위기는 %s." % t["mood"])
+    if t["light"]:
+        bits.append("조명은 %s." % t["light"])
+    if t["texture"]:
+        bits.append("질감과 마감은 %s." % t["texture"])
     bits.append("참조 이미지의 얼굴과 체형은 그대로 두고 자연스럽고 고화질로.")
     return " ".join(bits)
 
@@ -268,7 +294,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
         CREATE TABLE IF NOT EXISTS presets (
             id TEXT PRIMARY KEY, name TEXT, category TEXT, options TEXT,
-            prompt TEXT, ref TEXT, sort INTEGER DEFAULT 0,
+            prompt TEXT, ref TEXT, sort INTEGER DEFAULT 0, saved INTEGER DEFAULT 1,
             created_at TEXT, updated_at TEXT);
         CREATE TABLE IF NOT EXISTS gallery (
             id TEXT PRIMARY KEY, client_id TEXT, title TEXT, memo TEXT,
@@ -281,6 +307,13 @@ def init_db():
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(gallery)").fetchall()]
         if "english_prompt" not in cols:
             conn.execute("ALTER TABLE gallery ADD COLUMN english_prompt TEXT")
+        pcols = [r["name"] for r in conn.execute("PRAGMA table_info(presets)").fetchall()]
+        if "saved" not in pcols:
+            # saved=1: 사용자가 '프리셋으로 저장'을 눌러 만든 프리셋, saved=0: 첫 실행에 넣어 둔 예시
+            # 기존 DB는 모두 사용자가 보던 것이므로 1로 두고, 손대지 않은 예시만 바로 0으로 내립니다.
+            conn.execute("ALTER TABLE presets ADD COLUMN saved INTEGER DEFAULT 1")
+            conn.execute("UPDATE presets SET saved=1 WHERE saved IS NULL")
+        conn.commit()
         utc_rows = conn.execute("SELECT id, created_at FROM gallery WHERE created_at LIKE '%Z'").fetchall()
         for ur in utc_rows:
             try:
@@ -338,9 +371,21 @@ def catalog(conn):
         if sg and def_sg and any(not c.get("desc") for c in sg.get("chips", [])):
             # 기본 칩들만 교체/보강하고 사용자가 추가한 커스텀 칩은 유지
             custom = [c for c in sg["chips"] if not any(dc["id"] == c["id"] for dc in def_sg["chips"])]
-            sg["chips"] = def_sg["chips"] + custom
-            jset(conn, "catalog", cat)
-            conn.commit()
+            merged = def_sg["chips"] + custom
+            # 순서는 기본 칩 → 사용자 칩. desc 가 비어 있던 기본 칩이 여기서 채워집니다.
+            if merged != sg["chips"]:
+                sg["chips"] = merged
+                jset(conn, "catalog", cat)
+                conn.commit()
+
+    # 예전 DB는 칩 그룹 순서가 프롬프트에 불리한 순서(subject → bg → style …)로 저장되어 있습니다.
+    # 읽어 올 때 CATALOG_ORDER 순서로 정리해 두고, 바뀌었을 때만 저장합니다.
+    ordered = _ordered_groups(cat)
+    if not _same_group_order(cat, ordered) or any(
+            (a or {}).get("order") != (b or {}).get("order") for a, b in zip(cat, ordered)):
+        cat = ordered
+        jset(conn, "catalog", cat)
+        conn.commit()
     return cat
 
 
@@ -490,6 +535,7 @@ def gallery_json(row):
 
 
 def preset_json(row):
+    keys = row.keys()
     return {
         "id": row["id"],
         "name": row["name"] or "",
@@ -497,12 +543,68 @@ def preset_json(row):
         "options": jloads(row["options"], {}) or {},
         "prompt": row["prompt"] or "",
         "ref": jloads(row["ref"]),
+        "saved": bool(row["saved"]) if "saved" in keys and row["saved"] is not None else True,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
 
 
 # ---------------------------------------------------------------- 시드
+
+def seed_preset_rows():
+    """첫 실행 때 깔아 두는 예시 프리셋.
+
+    사용자가 '현재 조합을 프리셋으로 저장'을 눌렀을 때만 프리셋 목록(saved=1)에 나타나고,
+    예시는 saved=0 으로 두어 화면에서 '예시' 묶음으로만 보입니다.
+    """
+    cat = DEFAULT_CATALOG_IDS
+
+    def opt(**kw):
+        data = {}
+        for key, texts in kw.items():
+            ids = _ids(cat, key, texts)
+            if ids:
+                data[key] = ids
+        return data
+
+    return [
+        ("p_01", "모닝 셔츠 데일리", "데일리 룩", opt(
+            shot=["눈높이 전신"], pose=["기지개·스트레칭"], style=["모닝 셔츠"],
+            color=["화이트"], material=["루즈·오버핏"], bg=["집·침실"],
+            mood=["밝고 생기 있는 미소"], light=["아침 자연광"], texture=["실사 스냅(필름)"])),
+        ("p_02", "카페 창가 시스루", "데일리 룩", opt(
+            shot=["상반신(바스트)"], pose=["턱 괴고 웃기"], style=["시스루 블라우스"],
+            color=["화이트"], material=["하늘거리는 시스루"], bg=["카페 창가"],
+            mood=["청순·자연스러움"], light=["오후 햇살"], texture=["배경 흐림(아웃포커싱)"])),
+        ("p_03", "홈웨어 소파 스냅", "실내·홈", opt(
+            shot=["허리 위(웨이스트)"], pose=["앉아서 기대기"], style=["홈웨어·니트"],
+            color=["크림·베이지"], material=["포근한 니트"], bg=["거실 소파"],
+            mood=["나른·몽환적"], light=["실내 무드등"], texture=["자연스러운 피부"])),
+        ("p_04", "리조트 수영장 선베드", "휴양·수영장", opt(
+            shot=["무릎 위(니 샷)"], pose=["선베드 휴식"], style=["수영복·비치웨어"],
+            color=["화이트"], material=["바디 핏"], bg=["야외 수영장"],
+            mood=["당당·섹시함"], light=["오후 햇살"], texture=["고화질 화보"])),
+        ("p_05", "해변 노을 전신", "휴양·수영장", opt(
+            shot=["눈높이 전신"], pose=["걷는 스냅"], style=["원피스·드레스"],
+            color=["크림·베이지"], material=["실크·새틴"], bg=["해변·리조트"],
+            mood=["시크한 무드"], light=["노을(골든아워)"], texture=["실사 스냅(필름)"])),
+        ("p_06", "호텔 테라스 골든아워", "화보·무드", opt(
+            shot=["클로즈업"], pose=["살짝 돌린 시선"], style=["오피스·블레이저"],
+            color=["버건디·레드"], material=["실크·새틴"], bg=["호텔 테라스"],
+            mood=["차분한 집중"], light=["노을(골든아워)"], texture=["고화질 화보"])),
+    ]
+
+
+def hide_untouched_seed_presets(conn):
+    """예시 프리셋 중 사용자가 이름·구성을 바꾸지 않은 것만 saved=0 으로 내립니다.
+
+    (기존 DB에 이미 들어 있던 예시 6개를 목록에서 빼기 위한 마이그레이션. 지우지는 않습니다.)
+    """
+    for pid, name, _category, options in seed_preset_rows():
+        conn.execute("UPDATE presets SET saved=0 WHERE id=? AND name=? AND options=?",
+                     (pid, name, json.dumps(options, ensure_ascii=False)))
+    conn.commit()
+
 
 def seed(conn):
     if jget(conn, "seeded"):
@@ -517,40 +619,16 @@ def seed(conn):
                 data[key] = ids
         return data
 
-    presets = [
-        ("모닝 셔츠 데일리", "데일리 룩", opt(
-            bg=["집·침실"], style=["모닝 셔츠"], color=["화이트"], material=["루즈·오버핏"],
-            pose=["기지개·스트레칭"], shot=["눈높이 전신"], mood=["밝고 생기 있는 미소"],
-            light=["아침 자연광"], texture=["실사 스냅(필름)"])),
-        ("카페 창가 시스루", "데일리 룩", opt(
-            bg=["카페 창가"], style=["시스루 블라우스"], color=["화이트"],
-            material=["하늘거리는 시스루"], pose=["턱 괴고 웃기"], shot=["상반신(바스트)"],
-            mood=["청순·자연스러움"], light=["오후 햇살"], texture=["배경 흐림(아웃포커싱)"])),
-        ("홈웨어 소파 스냅", "실내·홈", opt(
-            bg=["거실 소파"], style=["홈웨어·니트"], color=["크림·베이지"],
-            material=["포근한 니트"], pose=["앉아서 기대기"], shot=["허리 위(웨이스트)"],
-            mood=["나른·몽환적"], light=["실내 무드등"], texture=["자연스러운 피부"])),
-        ("리조트 수영장 선베드", "휴양·수영장", opt(
-            bg=["야외 수영장"], style=["수영복·비치웨어"], color=["화이트"],
-            material=["바디 핏"], pose=["선베드 휴식"], shot=["무릎 위(니 샷)"],
-            mood=["당당·섹시함"], light=["오후 햇살"], texture=["고화질 화보"])),
-        ("해변 노을 전신", "휴양·수영장", opt(
-            bg=["해변·리조트"], style=["원피스·드레스"], color=["크림·베이지"],
-            material=["실크·새틴"], pose=["걷는 스냅"], shot=["눈높이 전신"],
-            mood=["시크한 무드"], light=["노을(골든아워)"], texture=["실사 스냅(필름)"])),
-        ("호텔 테라스 골든아워", "화보·무드", opt(
-            bg=["호텔 테라스"], style=["오피스·블레이저"], color=["버건디·레드"],
-            material=["실크·새틴"], pose=["살짝 돌린 시선"], shot=["클로즈업"],
-            mood=["차분한 집중"], light=["노을(골든아워)"], texture=["고화질 화보"])),
-    ]
     ref = {"id": "portrait", "label": "기준 초상화", "file": "shakim_portrait_v3.png",
            "url": "assets/ref-portrait.jpg"}
-    for i, (name, category, options) in enumerate(presets):
+    for i, (pid, name, category, options) in enumerate(seed_preset_rows()):
         stamp = now_iso()
+        # 예시는 '저장된 프리셋'이 아니므로 saved=0. 이미 있는 줄은 건드리지 않습니다.
         conn.execute(
-            "INSERT OR REPLACE INTO presets(id,name,category,options,prompt,ref,sort,created_at,updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?)",
-            ("p_%02d" % (i + 1), name, category,
+            "INSERT OR IGNORE INTO presets"
+            "(id,name,category,options,prompt,ref,sort,created_at,updated_at,saved)"
+            " VALUES(?,?,?,?,?,?,?,?,?,0)",
+            (pid, name, category,
              json.dumps(options, ensure_ascii=False), assemble(options, cat),
              json.dumps(ref, ensure_ascii=False), i, stamp, stamp))
 
@@ -593,6 +671,20 @@ def seed(conn):
 
 
 init_db()
+
+
+def migrate_presets_saved():
+    """예전 DB의 예시 프리셋 6개를 '예시(saved=0)'로 내립니다. 사용자가 만든 것은 그대로 둡니다."""
+    conn = db()
+    try:
+        hide_untouched_seed_presets(conn)
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+
+
+migrate_presets_saved()
 
 
 def title_from_options(options, cat):
@@ -804,7 +896,12 @@ def api_presets():
     try:
         seed(conn)
         rows = conn.execute("SELECT * FROM presets ORDER BY sort, created_at").fetchall()
-        return jsonify(items=[preset_json(r) for r in rows])
+        items = [preset_json(r) for r in rows]
+        # ?saved=1 이면 사용자가 저장한 것만, ?saved=0 이면 예시만 돌려줍니다.
+        want = request.args.get("saved")
+        if want in ("0", "1"):
+            items = [p for p in items if p["saved"] == (want == "1")]
+        return jsonify(items=items)
     finally:
         conn.close()
 
@@ -826,8 +923,8 @@ def api_presets_create():
         now = now_iso()
         order = conn.execute("SELECT COALESCE(MAX(sort),0)+1 s FROM presets").fetchone()["s"]
         conn.execute(
-            "INSERT INTO presets(id,name,category,options,prompt,ref,sort,created_at,updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO presets(id,name,category,options,prompt,ref,sort,created_at,updated_at,saved)"
+            " VALUES(?,?,?,?,?,?,?,?,?,1)",
             (pid, name, category, json.dumps(options, ensure_ascii=False), prompt,
              json.dumps(ref, ensure_ascii=False) if ref else None, order, now, now))
         conn.commit()
@@ -859,8 +956,8 @@ def api_presets_update(pid):
                 prompt = row["prompt"] or ""
         ref = body.get("ref", jloads(row["ref"]))
         conn.execute(
-            "UPDATE presets SET name=?, category=?, options=?, prompt=?, ref=?, updated_at=?"
-            " WHERE id=?",
+            "UPDATE presets SET name=?, category=?, options=?, prompt=?, ref=?, saved=1,"
+            " updated_at=? WHERE id=?",
             (name, category, json.dumps(options, ensure_ascii=False), str(prompt)[:4000],
              json.dumps(ref, ensure_ascii=False) if ref else None, now_iso(), pid))
         conn.commit()
@@ -1124,11 +1221,33 @@ def resolve_ref_image(ref):
     return None
 
 
+def _clamp_int(value, default, lo, hi):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _clamp_float(value, default, lo, hi, digits=2):
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return default
+    if n != n:            # NaN
+        return default
+    return round(max(lo, min(hi, n)), digits)
+
+
+GENERATION_COUNT_MAX = 8
+
+
 def _generation_settings(body):
-    """화면에서 보낸 생성 설정을 검증하고 기본값을 채웁니다."""
+    """화면에서 보낸 생성 설정을 검증하고, 모델별 기본값을 채웁니다."""
     model_type = str(body.get("model_type") or "").strip().lower()
     if model_type not in ("flux", "sdxl"):
         model_type = DEFAULT_MODEL_TYPE
+    preset = forge_client.PRESETS[model_type]
 
     provider = str(body.get("translator") or "").strip().lower()
     if provider not in ("nim", "gemini", "none"):
@@ -1137,10 +1256,11 @@ def _generation_settings(body):
         provider = ("nim" if translator.has_key("nim")
                     else ("gemini" if translator.has_key("gemini") else "none"))
 
+    # 'off' = 참조 이미지가 있어도 ReActor(얼굴 교체)를 끔 → alwayson_scripts 에 넣지 않음
     restore_face = str(body.get("restore_face") or "").strip()
-    if restore_face not in ("None", "CodeFormer"):
+    if restore_face not in ("None", "CodeFormer", "off"):
         restore_face = (os.environ.get("REACTOR_RESTORE_FACE") or "None").strip()
-    if restore_face not in ("None", "CodeFormer"):
+    if restore_face not in ("None", "CodeFormer", "off"):
         restore_face = "None"
 
     seed = body.get("seed", -1)
@@ -1149,8 +1269,33 @@ def _generation_settings(body):
     except (TypeError, ValueError):
         seed = -1
 
+    # 해상도는 8의 배수로 맞춥니다(SDXL·Flux 공통). 값이 없으면 모델 기본값.
+    width = _clamp_int(body.get("width"), preset["width"], 256, 2048)
+    height = _clamp_int(body.get("height"), preset["height"], 256, 2048)
+    width -= width % 8
+    height -= height % 8
+
+    steps = _clamp_int(body.get("steps"), preset["steps"], 1, 150)
+    cfg_scale = _clamp_float(body.get("cfg_scale"), preset["cfg_scale"], 0.0, 30.0)
+    if model_type == "flux":
+        distilled = _clamp_float(body.get("distilled_cfg_scale"),
+                                 preset["distilled_cfg_scale"], 0.0, 30.0)
+    else:
+        distilled = None          # SDXL 에는 이 필드를 보내지 않습니다
+
+    # negative: 키 자체가 없으면 모델 기본 네거티브, 빈 문자열이면 사용자가 지운 것(없이 생성)
+    negative = body.get("negative")
+    if not isinstance(negative, str):
+        negative = preset["negative"] or ""
+    negative = negative.strip()[:1000]
+
+    count = _clamp_int(body.get("count"), 1, 1, GENERATION_COUNT_MAX)
+
     return {"model_type": model_type, "translator": provider,
-            "restore_face": restore_face, "seed": seed}
+            "restore_face": restore_face, "seed": seed,
+            "width": width, "height": height, "steps": steps,
+            "cfg_scale": cfg_scale, "distilled_cfg_scale": distilled,
+            "negative": negative, "count": count}
 
 
 def _set_gallery(gid, **fields):
@@ -1169,8 +1314,11 @@ def _set_gallery(gid, **fields):
         conn.close()
 
 
-def _run_generation(job):
-    """번역 → Forge 호출 → 결과 저장. (영문 프롬프트, 기록용 메모, 이미지 경로) 를 돌려줍니다."""
+def _prepare_job(job):
+    """Forge 확인·체크포인트 확인·번역·ReActor 준비를 **한 번만** 하고 재료를 돌려줍니다.
+
+    여러 장을 요청해도 번역(크레딧)은 한 번만 쓰고, 같은 영문 프롬프트로 장수만큼 호출합니다.
+    """
     api_url = forge_api_url()
     model_type = job["model_type"]
 
@@ -1190,20 +1338,43 @@ def _run_generation(job):
         raise RuntimeError("영문 프롬프트가 비었습니다. 프롬프트를 조금 더 자세히 써 보세요.")
 
     # 참조 이미지가 있으면 ReActor 를 alwayson_scripts 로 붙입니다.
+    #   restore_face='off'  → 참조가 있어도 얼굴 교체를 끕니다(원본 얼굴 유지).
     reactor_args = None
     script_name = None
-    ref_path = resolve_ref_image(job.get("ref")) if REACTOR_ENABLED else None
+    skip_reactor = job.get("restore_face") == "off"
+    ref_path = None
+    if not skip_reactor and REACTOR_ENABLED:
+        ref_path = resolve_ref_image(job.get("ref"))
     if ref_path:
         with open(ref_path, "rb") as f:
             source_b64 = base64.b64encode(f.read()).decode("ascii")
         script_name = forge_client.find_reactor_script(api_url) or REACTOR_SCRIPT_NAME
         reactor_args = forge_client.build_reactor_args(
             source_b64, job["restore_face"], REACTOR_RESTORE_VISIBILITY, REACTOR_MODEL)
+        reactor_label = job["restore_face"]
+    else:
+        reactor_label = "없음(적용 안 함)" if skip_reactor else "없음"
+
+    return {"api_url": api_url, "checkpoint": checkpoint, "english": english,
+            "provider_note": provider_note, "reactor_args": reactor_args,
+            "script_name": script_name, "reactor_label": reactor_label}
+
+
+def _run_one(job, prep, index, total):
+    """한 장을 만들고 (영문 프롬프트, 기록용 메모, 이미지 경로) 를 돌려줍니다."""
+    seed = job.get("seed", -1)
+    if seed is not None and seed >= 0:
+        seed = seed + index          # 여러 장이면 시드를 1씩 올려 서로 다른 장을 만듭니다
+    else:
+        seed = -1                    # -1 = 매번 랜덤
 
     payload = forge_client.build_payload(
-        english, model_type, checkpoint=checkpoint, seed=job.get("seed", -1),
-        reactor_args=reactor_args, script_name=script_name)
-    data = forge_client.txt2img(api_url, payload, GENERATION_TIMEOUT)
+        prep["english"], job["model_type"], checkpoint=prep["checkpoint"], seed=seed,
+        negative=job.get("negative"), steps=job.get("steps"),
+        width=job.get("width"), height=job.get("height"),
+        cfg=job.get("cfg_scale"), distilled_cfg=job.get("distilled_cfg_scale"),
+        reactor_args=prep["reactor_args"], script_name=prep["script_name"])
+    data = forge_client.txt2img(prep["api_url"], payload, GENERATION_TIMEOUT)
 
     images = data.get("images") or []
     if not images:
@@ -1214,26 +1385,47 @@ def _run_generation(job):
         raise RuntimeError("생성된 이미지를 저장하지 못했습니다.")
 
     info = forge_client.parse_info(data)
-    memo_bits = ["Flux.1" if model_type == "flux" else "SDXL", provider_note]
+    memo_bits = ["Flux.1" if job["model_type"] == "flux" else "SDXL", prep["provider_note"]]
+    memo_bits.append("%dx%d · %d steps" % (job["width"], job["height"], job["steps"]))
     seed_used = info.get("seed")
-    if seed_used is not None:
+    if seed_used is None:
+        seed_used = seed
+    if seed_used is not None and seed_used != -1:
         memo_bits.append("seed %s" % seed_used)
-    memo_bits.append("ReActor %s" % (job["restore_face"] if reactor_args else "없음"))
-    return english, " · ".join(memo_bits)[:500], "api/image/" + name
+    memo_bits.append("ReActor %s" % prep["reactor_label"])
+    if total > 1:
+        memo_bits.append("%d/%d" % (index + 1, total))
+    return prep["english"], " · ".join(memo_bits)[:500], "api/image/" + name
 
 
 def _generation_job(job):
-    """백그라운드 스레드 본체. 무슨 일이 있어도 갤러리 상태는 done/error 로 끝냅니다."""
-    gid = job["gid"]
+    """백그라운드 스레드 본체. 무슨 일이 있어도 갤러리 상태는 done/error 로 끝냅니다.
+
+    gids 가 여러 개면 한 장씩 순서대로 만들고, 한 장이 실패해도 나머지는 계속 진행합니다.
+    """
+    gids = job.get("gids") or [job["gid"]]
     try:
-        english, memo, image = _run_generation(job)
+        prep = _prepare_job(job)
     except (ForgeError, TranslateError) as exc:
-        _set_gallery(gid, status="error", memo=str(exc)[:500])
+        for gid in gids:
+            _set_gallery(gid, status="error", memo=str(exc)[:500])
         return
     except Exception as exc:      # noqa: BLE001 — 어떤 오류든 카드에 이유를 남긴다
-        _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
+        for gid in gids:
+            _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
         return
-    _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
+
+    total = len(gids)
+    for i, gid in enumerate(gids):
+        try:
+            english, memo, image = _run_one(job, prep, i, total)
+        except (ForgeError, TranslateError) as exc:
+            _set_gallery(gid, status="error", memo=str(exc)[:500])
+            continue
+        except Exception as exc:      # noqa: BLE001
+            _set_gallery(gid, status="error", memo=("예상하지 못한 오류: %s" % exc)[:500])
+            continue
+        _set_gallery(gid, status="done", image=image, english_prompt=english, memo=memo)
 
 
 def reap_stale_jobs():
@@ -1267,7 +1459,16 @@ def api_status():
             "flux": forge_client.checkpoint_for("flux"),
             "sdxl": forge_client.checkpoint_for("sdxl"),
         },
-        "defaults": {"model_type": DEFAULT_MODEL_TYPE},
+        "defaults": {
+            "model_type": DEFAULT_MODEL_TYPE,
+            "count": 1,
+            "count_max": GENERATION_COUNT_MAX,
+            "models": {
+                key: {field: forge_client.PRESETS[key][field] for field in
+                      ("steps", "cfg_scale", "distilled_cfg_scale", "width", "height", "negative")}
+                for key in ("sdxl", "flux")
+            },
+        },
     }
     try:
         forge_client.ensure_forge_ready(api_url, timeout=5)
@@ -1281,38 +1482,54 @@ def api_status():
 
 @app.post("/api/generate")
 def api_generate():
-    """생성 요청. 갤러리에 'generating' 줄을 만들고 바로 돌려준 뒤 백그라운드에서 만듭니다."""
+    """생성 요청. 갤러리에 'generating' 줄을 만들고 바로 돌려준 뒤 백그라운드에서 만듭니다.
+
+    count(1~8)를 보내면 같은 프롬프트로 그만큼 카드를 만들고, 백그라운드에서 한 장씩 이어서 만듭니다.
+    응답의 item 은 첫 장, items 는 전체 카드입니다.
+    """
     body = request.get_json(silent=True) or {}
     options = body.get("options") if isinstance(body.get("options"), dict) else {}
     ref = body.get("ref") if isinstance(body.get("ref"), dict) else None
     client_id = (body.get("client_id") or "")[:64]
     settings = _generation_settings(body)
+    count = settings["count"]
 
     conn = db()
     try:
         cat = catalog(conn)
         prompt = (body.get("prompt") or "").strip()[:4000] or assemble(options, cat)
-        title = (body.get("title") or "").strip()[:80] or title_from_options(options, cat)
-        gid = "g_" + uuid.uuid4().hex[:12]
-        now = now_iso()
+        base_title = (body.get("title") or "").strip()[:80] or title_from_options(options, cat)
         memo = "%s · %s · ReActor %s" % (
             "Flux.1" if settings["model_type"] == "flux" else "SDXL",
             "번역 없이" if settings["translator"] == "none" else settings["translator"].upper(),
-            settings["restore_face"])
-        conn.execute(
-            "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
-            "options,prompt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (gid, client_id, title, memo, "generating", 0, None,
-             json.dumps(ref, ensure_ascii=False) if ref else None,
-             json.dumps(options, ensure_ascii=False), prompt, now, now))
+            "적용 안 함" if settings["restore_face"] == "off" else settings["restore_face"])
+        if count > 1:
+            memo += " · %d장 중 1" % count
+
+        gids = []
+        items = []
+        base_dt = datetime.now(KST)
+        for i in range(count):
+            gid = "g_" + uuid.uuid4().hex[:12]
+            title = base_title if count == 1 else "%s (%d/%d)" % (base_title, i + 1, count)
+            # 같은 초에 몰리지 않도록 1초씩 앞당겨 둡니다(갤러리는 최신순=1번째 장이 맨 위).
+            stamp = (base_dt - timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%S+09:00")
+            conn.execute(
+                "INSERT INTO gallery(id,client_id,title,memo,status,favorite,image,ref,"
+                "options,prompt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (gid, client_id, title, memo, "generating", 0, None,
+                 json.dumps(ref, ensure_ascii=False) if ref else None,
+                 json.dumps(options, ensure_ascii=False), prompt, stamp, stamp))
+            gids.append(gid)
+            items.append(gallery_json(conn.execute(
+                "SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()))
         conn.commit()
-        row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
-        item = gallery_json(row)
     finally:
         conn.close()
 
     job = {
-        "gid": gid,
+        "gid": gids[0],
+        "gids": gids,
         "prompt": prompt,
         "options": options,
         "ref": ref,
@@ -1320,10 +1537,16 @@ def api_generate():
         "translator": settings["translator"],
         "restore_face": settings["restore_face"],
         "seed": settings["seed"],
+        "width": settings["width"],
+        "height": settings["height"],
+        "steps": settings["steps"],
+        "cfg_scale": settings["cfg_scale"],
+        "distilled_cfg_scale": settings["distilled_cfg_scale"],
+        "negative": settings["negative"],
     }
     threading.Thread(target=_generation_job, args=(job,),
-                     name="gen-%s" % gid, daemon=True).start()
-    return jsonify(ok=True, item=item, settings=settings)
+                     name="gen-%s" % gids[0], daemon=True).start()
+    return jsonify(ok=True, item=items[0], items=items, settings=settings)
 
 
 @app.get("/api/health")
