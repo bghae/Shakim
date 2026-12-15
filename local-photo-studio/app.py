@@ -121,41 +121,69 @@ def now_iso():
 # 칩 그룹의 순서는 곧 프롬프트 문장의 순서입니다. 이미지 모델(특히 앞단 단어 가중치)은
 # 문장 앞쪽 단어를 더 강하게 반영하므로, 구도(샷) → 인물 → 포즈 → 의상 → 배경 → 표정/분위기
 # → 시간/조명 → 질감/스타일 순으로 둡니다. (CATALOG_ORDER 와 같은 순서)
+# 2026-12-16 통합본: 10개 그룹 · 그룹별 개수 합계 154개 (구도 12 / 인물 10 / 포즈 16 / 의상 22 /
+# 색상 16 / 소재 14 / 배경 21 / 표정 15 / 조명 14 / 질감 14). 홈서버에서 직접 추가해 쓰던 칩까지
+# 모두 기본값에 넣어 두어, 카탈로그를 초기화해도 쓰던 항목이 사라지지 않게 했습니다.
 DEFAULT_CATALOG = [
     {"key": "shot", "label": "구도 · 샷", "hint": "프레임", "chips": [
         "클로즈업", "상반신(바스트)", "허리 위(웨이스트)", "무릎 위(니 샷)",
-        "눈높이 전신", "4컷 콜라주"]},
+        "눈높이 전신", "4컷 콜라주", "밑에서 보는 전신 사진", "하이앵글(위에서)",
+        "측면(프로필)", "어깨 너머(오버숄더)", "전신 뒤태", "거울 셀카 구도"]},
     {"key": "subject", "label": "대상 인물", "hint": "누구를", "chips": [
         {"text": "김비서 (기본)", "desc": "긴 흑갈색 웨이브 머리의 20대 중반 한국인 여성, 맑고 생기 있는 눈매와 자연스러운 매력"},
         {"text": "청순 단발", "desc": "어깨선 단발머리에 투명한 피부, 순수하고 부드러운 인상의 20대 초반 한국인 여성"},
-        {"text": "커리어우먼", "desc": "세련된 로우번 또는 슬릭 생머리, 또렷한 이목구비와 도회적 아우라의 20대 후반 여성"},
-        {"text": "발랄한 캐주얼 걸", "desc": "자연스러운 레이어드 헤어와 상큼한 눈웃음, 건강하고 활기찬 분위기의 20대 대학생 여성"},
-        {"text": "이국적 모델", "desc": "입체적인 이목구비와 깊은 눈빛, 혼혈 감성의 세련된 패션 모델 분위기 여성"},
-        {"text": "단아한 동양미", "desc": "차분한 긴 생머리와 고운 턱선, 단아하고 우아한 고전적 동양미를 지닌 한국 여성"}]},
+        {"text": "커리어우먼", "desc": "세련된 로우번 또는 슬릭 생머리, 또렷한 이목구비와 도회적 아우라의 20대 후반 한국인 여성"},
+        {"text": "발랄한 캐주얼 걸", "desc": "자연스러운 레이어드 헤어와 상큼한 눈웃음, 건강하고 활기찬 분위기의 20대 한국인 대학생 여성"},
+        {"text": "서구적 느낌 여성", "desc": "입체적인 이목구비와 날렵한 인상, 도시적이고 세련된 분위기, 볼륨감있는 몸매와 맑고 밝은 피부를 가진 20대 한국인 여성"},
+        {"text": "단아한 동양미", "desc": "차분한 긴 생머리와 고운 턱선, 단아하고 우아한 고전적 동양미를 지닌 한국 여성"},
+        {"text": "k-pop 여자 아이돌", "desc": "20대 한국인 여자 아이돌, 자연스러운 스트레이트 헤어, 눈웃음, 귀엽고 건강하며 살짝 섹시한 분위기"},
+        {"text": "스포티·피트니스 모델", "desc": "탄탄하게 다져진 몸매와 건강한 피부, 높게 묶은 포니테일, 운동으로 다진 자신감이 느껴지는 20대 중반 한국인 여성"},
+        {"text": "고혹적 팜므파탈", "desc": "짙게 뜬 눈매와 붉은 입술, 잘록한 허리와 볼륨감 있는 실루엣, 치명적이고 관능적인 분위기의 20대 후반 한국인 여성"},
+        {"text": "청순 글래머", "desc": "맑고 청순한 얼굴에 풍만한 볼륨감을 함께 지닌, 수수한 듯 은근한 매력의 20대 초중반 한국인 여성"}]},
     {"key": "pose", "label": "포즈 · 동작", "hint": "어떻게", "chips": [
         "자연스러운 정면", "살짝 돌린 시선", "뒤돌아보기", "앉아서 기대기",
-        "걷는 스냅", "턱 괴고 웃기", "선베드 휴식", "기지개·스트레칭"]},
+        "걷는 스냅", "턱 괴고 웃기", "선베드 휴식", "기지개·스트레칭",
+        "벽에 기대기", "침대에 눕기·엎드리기", "무릎 꿇고 앉기", "머리카락 쓸어넘기기",
+        "다리 꼬고 앉기", "난간에 기대기", "물가 걸터앉기", "주머니에 손 넣기"]},
     {"key": "style", "label": "의상 스타일", "hint": "무엇을 입고", "chips": [
         "모닝 셔츠", "홈웨어·니트", "시스루 블라우스", "애슬레저·레깅스",
-        "캐주얼 데일리", "오피스·블레이저", "원피스·드레스", "수영복·비치웨어"]},
+        "캐주얼 데일리", "오피스·블레이저", "원피스·드레스", "비치웨어",
+        "흰색 비키니", "비키니", "누드", "수영복",
+        "레쉬가드", "타이즈", "슬립·란제리", "크롭탑·숏팬츠",
+        "오프숄더 니트", "미니스커트·블라우스", "트렌치코트", "가죽 자켓·스키니",
+        "실내 가운·로브", "테니스 스커트"]},
     {"key": "color", "label": "의상 색상", "hint": "어떤 색", "chips": [
         "화이트", "블랙", "크림·베이지", "스카이블루",
-        "핑크·파스텔", "버건디·레드", "네이비·데님", "올리브·카키"]},
+        "핑크·파스텔", "버건디·레드", "네이비·데님", "올리브·카키",
+        "크림슨", "보라색", "에메랄드·민트", "라벤더",
+        "골드·샴페인", "실버·그레이", "코랄·오렌지", "체크·패턴"]},
     {"key": "material", "label": "소재 · 느낌", "hint": "촉감", "chips": [
         "하늘거리는 시스루", "포근한 니트", "바디 핏", "루즈·오버핏",
-        "실크·새틴", "깊이 파인 라인"]},
+        "실크·새틴", "깊이 파인 라인", "얇은 반투명", "타이트한 가죽",
+        "레이스·자수", "데님·코튼", "벨벳·스웨이드", "젖은 느낌(웻룩)",
+        "광택감(레더·라텍스)", "트임·슬릿 디테일"]},
     {"key": "bg", "label": "배경 · 장소", "hint": "어디서", "chips": [
         "집·침실", "거실 소파", "카페 창가", "호텔 테라스",
-        "해변·리조트", "야외 수영장", "도심 거리", "단색 스튜디오"]},
+        "해변·리조트", "야외 수영장", "도심 거리", "단색 스튜디오",
+        "공원", "오솔길", "강변", "놀이공원",
+        "호텔 스위트룸", "욕실·욕조", "노천탕·온천", "루프탑 바·라운지",
+        "비 오는 창가", "서재·도서관", "요가·필라테스 스튜디오", "벚꽃길·정원",
+        "네온사인 골목"]},
     {"key": "mood", "label": "표정 · 분위기", "hint": "표정", "chips": [
         "밝고 생기 있는 미소", "시크한 무드", "장난기 있는 미소", "나른·몽환적",
-        "청순·자연스러움", "당당·섹시함", "차분한 집중"]},
+        "청순·자연스러움", "당당·섹시함", "차분한 집중", "행복한 표정",
+        "호기심 많은 표정", "매혹적·유혹하는 시선", "수줍은 미소", "도발적·자신감",
+        "편안한 휴식", "윙크", "아련한 눈빛"]},
     {"key": "light", "label": "조명 · 시간대", "hint": "빛", "chips": [
-        "아침 자연광", "오후 햇살", "노을(골든아워)", "실내 무드등",
-        "밤·야경", "소프트 스튜디오"]},
+        "이른 새벽(블루아워)", "아침 자연광", "밝은 대낮", "오후 햇살",
+        "노을(골든아워)", "흐린날 부드러운 자연광", "밤·야경", "실내 무드등",
+        "소프트 스튜디오", "역광(림라이트)", "창문 빛·블라인드 그림자", "네온·컬러 조명",
+        "촛불·벽난로 온기", "스포트라이트"]},
     {"key": "texture", "label": "질감 · 디테일", "hint": "마감", "chips": [
         "실사 스냅(필름)", "고화질 화보", "자연스러운 피부", "배경 흐림(아웃포커싱)",
-        "하늘거리는 소재 강조", "자연스러운 고개 각도"]},
+        "하늘거리는 소재 강조", "자연스러운 고개 각도", "선명한 색감", "촉촉한 피부·물방울",
+        "바람에 날리는 머리카락", "캔디드 스냅", "35mm 렌즈 감성", "웜톤 색감",
+        "쿨톤 색감", "또렷한 눈빛(캐치라이트)"]},
 ]
 
 PRESET_CATEGORIES = ["데일리 룩", "실내·홈", "휴양·수영장", "화보·무드", "내 프리셋"]
@@ -645,7 +673,7 @@ def seed_preset_rows():
             color=["크림·베이지"], material=["포근한 니트"], bg=["거실 소파"],
             mood=["나른·몽환적"], light=["실내 무드등"], texture=["자연스러운 피부"])),
         ("p_04", "리조트 수영장 선베드", "휴양·수영장", opt(
-            shot=["무릎 위(니 샷)"], pose=["선베드 휴식"], style=["수영복·비치웨어"],
+            shot=["무릎 위(니 샷)"], pose=["선베드 휴식"], style=["비치웨어"],
             color=["화이트"], material=["바디 핏"], bg=["야외 수영장"],
             mood=["당당·섹시함"], light=["오후 햇살"], texture=["고화질 화보"])),
         ("p_05", "해변 노을 전신", "휴양·수영장", opt(
@@ -714,7 +742,7 @@ def seed(conn):
              mood=["청순·자연스러움"], light=["오후 햇살"], texture=["배경 흐림(아웃포커싱)"])),
         ("g_04", "리조트 수영장 선베드", "assets/look-pool-04.jpg", 0,
          "2026-11-26T20:55:00+09:00", opt(
-             bg=["야외 수영장"], style=["수영복·비치웨어"], color=["화이트"],
+             bg=["야외 수영장"], style=["비치웨어"], color=["화이트"],
              material=["바디 핏"], pose=["선베드 휴식"], shot=["무릎 위(니 샷)"],
              mood=["당당·섹시함"], light=["오후 햇살"], texture=["고화질 화보"])),
         ("g_05", "해변 노을 전신", "assets/look-beach-05.jpg", 0,
@@ -1127,6 +1155,118 @@ def api_chips_save():
         jset(conn, "catalog", clean)
         conn.commit()
         return jsonify(ok=True, groups=clean)
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- 관리자 (/admin)
+# 메인 화면(index.html)과 **별개 주소**로 두는 관리 페이지입니다. 평소 스튜디오 화면에는 관리자
+# 버튼·탭이 전혀 나오지 않고, /admin 주소를 아는 사람만 들어와 카탈로그를 기본값으로 되돌립니다.
+
+def _catalog_stats(cat):
+    """카탈로그 그룹·칩 개수(그룹별 내역 포함)."""
+    detail = []
+    total = 0
+    for g in cat or []:
+        n = len(g.get("chips") or [])
+        total += n
+        detail.append({"key": g.get("key"), "label": g.get("label") or g.get("key"),
+                       "hint": g.get("hint") or "", "chips": n})
+    return {"groups": len(cat or []), "chips": total, "detail": detail}
+
+
+def _chip_ids(cat):
+    return {c.get("id") for g in (cat or []) for c in (g.get("chips") or []) if c.get("id")}
+
+
+def _option_link_stats(conn, cat):
+    """갤러리·프리셋에 저장된 옵션이 지금 카탈로그에 없는 칩 id 를 가리키는 줄 수.
+
+    카탈로그를 새 기본값으로 바꾸면 예전 id(예: style-08)가 다른 칩을 가리키거나 사라집니다.
+    그런 줄은 화면의 '옵션 불러오기'에서 그 칸만 비거나 다른 칩이 잡힙니다(저장된 프롬프트
+    글자와 이미지는 그대로 남습니다). 초기화 전에 그 규모를 보여 주려고 세어 둡니다.
+    """
+    ids = _chip_ids(cat)
+    out = {}
+    for table in ("gallery", "presets"):
+        rows = conn.execute("SELECT options FROM %s" % table).fetchall()
+        broken = 0
+        for r in rows:
+            opts = jloads(r["options"], {}) or {}
+            if any(cid not in ids for lst in opts.values() if isinstance(lst, list) for cid in lst):
+                broken += 1
+        out[table] = {"total": len(rows), "unlinked": broken}
+    return out
+
+
+def admin_summary(conn):
+    """관리 화면이 보여 주는 현재 상태 한 묶음."""
+    cat = catalog(conn)
+    now_stats = _catalog_stats(cat)
+    base_stats = _catalog_stats(DEFAULT_CATALOG_IDS)
+    same = (_chip_ids(cat) == _chip_ids(DEFAULT_CATALOG_IDS)
+            and [g.get("key") for g in cat] == [g.get("key") for g in DEFAULT_CATALOG_IDS])
+    return {
+        "catalog": {
+            "groups": now_stats["groups"], "chips": now_stats["chips"],
+            "detail": now_stats["detail"],
+            "default_groups": base_stats["groups"], "default_chips": base_stats["chips"],
+            "is_default": same,
+        },
+        "gallery": {"total": gallery_total(conn), "counts": gallery_counts(conn),
+                    "page": GALLERY_PAGE},
+        "presets": {"total": conn.execute("SELECT COUNT(*) c FROM presets").fetchone()["c"]},
+        "refs": {"total": len(refs_list(conn))},
+        "links": _option_link_stats(conn, cat),
+        "queue": {"waiting": queue_waiting(), "workers": GENERATION_WORKERS,
+                  "alive": len(alive_workers())},
+        "data_dir": DATA_DIR, "db": DB_PATH, "now": now_iso(),
+    }
+
+
+@app.get("/admin")
+def admin_page():
+    path = os.path.join(BASE, "admin.html")
+    if not os.path.isfile(path):
+        return jsonify(ok=False, error="admin_not_found"), 404
+    return send_file(path, mimetype="text/html", max_age=0)
+
+
+@app.get("/api/admin/summary")
+def api_admin_summary():
+    conn = db()
+    try:
+        return jsonify(ok=True, **admin_summary(conn))
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/catalog-reset")
+def api_admin_catalog_reset():
+    """DB 의 카탈로그를 DEFAULT_CATALOG 로 되돌린다(갤러리·프리셋·참조 이미지는 건드리지 않음).
+
+    카탈로그는 별도 테이블이 아니라 meta 테이블의 'catalog' 키(JSON)에 들어 있습니다.
+    그래서 이 키 하나만 새 기본값으로 바꾸면 되고, 갤러리 행은 하나도 지우지 않습니다.
+    실수로 눌러도 바뀌지 않도록 본문에 confirm=true 를 요구합니다(화면은 체크 + 2단계 확인).
+    """
+    body = request.get_json(silent=True) or {}
+    if body.get("confirm") is not True:
+        return jsonify(ok=False, error="confirm_required"), 400
+    conn = db()
+    try:
+        before = admin_summary(conn)
+        # 기본값을 그대로 저장하면 나중에 DEFAULT_CATALOG 를 고칠 때 저장본까지 따라 바뀌지 않도록
+        # JSON 으로 한 번 복사해 넣습니다.
+        fresh = json.loads(json.dumps(DEFAULT_CATALOG_IDS, ensure_ascii=False))
+        jset(conn, "catalog", fresh)
+        conn.commit()
+        after = admin_summary(conn)
+        return jsonify(
+            ok=True,
+            groups_count=after["catalog"]["groups"],
+            chips_count=after["catalog"]["chips"],
+            before=before, after=after,
+        )
     finally:
         conn.close()
 

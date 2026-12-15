@@ -398,6 +398,25 @@ python3 tools/random_batch.py 20 --model sdxl --ref portrait
 - **대기중을 지우면 워커가 그 카드를 건너뜁니다.** 대기열에 있던 작업이 뒤늦게 시작되어도 삭제된 `gid` 는
   번역·Forge 호출을 하지 않고 넘어가고, 만드는 사이에 지워진 경우에는 방금 만든 파일도 남기지 않습니다(고아 파일 없음).
 
+### 4-6. 관리자 페이지 — `/admin`
+
+평소 스튜디오 화면(`/`)과 **완전히 분리된** 관리 페이지입니다. 메인 화면에는 관리자 탭·버튼이 없어서
+주소(`http://<호스트>:5000/admin`)를 아는 사람만 엽니다. 상단·하단의 `스튜디오로 돌아가기` 로 `/` 로 돌아갑니다.
+
+- **현재 상태**: DB 카탈로그(그룹·칩 수, 그룹별 칩 수, 기본값과 같은지), 갤러리 전체/상태별(`gallery_counts`),
+  프리셋·참조 이미지 수, 대기열(대기 건수·살아 있는 워커), 갤러리·프리셋의 **옵션 연결 끊김** 건수.
+- **옵션 카탈로그 초기화**: DB의 카탈로그를 앱 기본값(`DEFAULT_CATALOG`, 10개 그룹)으로 **갈아끼웁니다**.
+  - 직접 추가·수정한 칩은 사라지고, 칩 id가 바뀌므로 지난 갤러리·프리셋의 `옵션 불러오기` 가 일부 비거나
+    다른 칩으로 잡힐 수 있습니다(저장된 프롬프트 글자·이미지는 그대로).
+  - 실수를 막기 위해 **확인 체크박스 → `카탈로그 초기화` → `정말 초기화합니다`(2단계)** 를 거쳐야 하고,
+    API도 `{"confirm": true}` 없이는 **400** 으로 거절합니다.
+  - 갤러리·프리셋·참조 이미지는 이 작업으로 지워지지 않습니다.
+
+```bat
+:: 카탈로그를 기본값으로 되돌리기(스크립트에서)
+curl -X POST http://127.0.0.1:5000/api/admin/catalog-reset -H "Content-Type: application/json" -d "{\"confirm\": true}"
+```
+
 ---
 
 ## 5. ReActor — 얼굴이 덜 닮게 나올 때
@@ -431,6 +450,9 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | GET | `/api/image/<name>` | 저장된 이미지(`?b64=1` 이면 base64) |
 | POST | `/api/refs` | 참조 이미지 업로드(`{label, data_url}`) |
 | GET/POST | `/api/presets`, `/api/chips` | 프리셋·칩 편집. `GET /api/presets?saved=1` 은 사용자가 저장한 것만, `?saved=0` 은 예시만 |
+| GET | `/admin` | 별개 관리자 페이지(`admin.html`) — 메인 화면에는 링크 없음 |
+| GET | `/api/admin/summary` | 관리 화면 상태: 카탈로그 그룹·칩, 갤러리 상태별 건수, 프리셋·참조 수, 옵션 연결 끊김, 대기열 |
+| POST | `/api/admin/catalog-reset` | `{confirm: true}` → DB 카탈로그를 `DEFAULT_CATALOG` 로 교체(`{ok, groups_count, chips_count, before, after}`). `confirm` 이 없으면 **400** `{error: "confirm_required"}`. 갤러리·프리셋은 유지 |
 
 `POST /api/generate` 예시:
 
@@ -582,11 +604,12 @@ esprima(`pip install esprima`)가 없으면 문법 검사 두 항목은 건너�
 | `translator.py` | NIM / Gemini 번역, 프롬프트 정리 |
 | `forge_client.py` | Forge API 클라이언트, 모델별 프리셋, 체크포인트 매칭, txt2img/img2img 페이로드, ReActor 인자 |
 | `index.html` | 화면 한 장(HTML/CSS/JS) |
+| `admin.html` | 관리자 페이지(`/admin`) — 카탈로그 상태와 초기화(체크 + 2단계 확인) |
 | `assets/` | 기본 참조 이미지·씨앗 사진 |
 | `run.bat` | Windows 실행(가상환경·패키지·브라우저) |
 | `run.sh` | 리눅스(홈서버) 실행 — `.env` 준비, `.venv`, `--bg`/`--status`/`--stop` |
 | `tests/test_generation.py` | 모의 서버 기반 백엔드 테스트 + 화면(index.html) 정적 점검 |
-| `tools/check_html.py` | index.html 만 따로 점검: 인라인 JS 문법(esprima)·id 중복·참조 누락·태그 짝 |
+| `tools/check_html.py` | `index.html`·`admin.html` 점검: 인라인 JS 문법(esprima)·id 중복·참조 누락·태그 짝 |
 | `tools/random_batch.py` | 밖에서(헤리) 「랜덤으로 n장」 실행 — Playwright로 `window.studio.randomBatch(n, opts)` 호출(기본 플럭스 + 참조 없음) |
 | `HERMES.md` | 헤리용 사용 안내(기본값·opts·전제·실행·반환값·주의·실패 대처·프로필) |
 | `data/` | 실행하면 생기는 DB·사진 (git 제외) |

@@ -1174,6 +1174,8 @@ class CatalogAndPromptTest(unittest.TestCase):
 # ---------------------------------------------------------------------------
 HTML_TEXT = (ROOT / "index.html").read_text(encoding="utf-8")
 HTML_SCRIPT = "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", HTML_TEXT, re.S | re.I))
+ADMIN_TEXT = (ROOT / "admin.html").read_text(encoding="utf-8")
+ADMIN_SCRIPT = "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", ADMIN_TEXT, re.S | re.I))
 
 
 def js_function(name):
@@ -1869,6 +1871,128 @@ class GalleryFilterBulkUiTest(unittest.TestCase):
         self.assertEqual(HTML_SCRIPT.count("fetch('api/gallery/bulk-delete'"), 1)
 
 
+class AdminCatalogTest(unittest.TestCase):
+    """새 기본 카탈로그(10그룹·154칩)와 별개 관리 페이지(/admin)·카탈로그 초기화 API."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = studio_app.app.test_client()
+        cls.client.get("/api/load")          # seed() — 갤러리·프리셋이 있는 보통 상태로
+
+    def test_default_catalog_has_ten_groups_and_the_agreed_chips(self):
+        groups = studio_app.DEFAULT_CATALOG_IDS
+        self.assertEqual([g["key"] for g in groups], studio_app.CATALOG_ORDER)
+        counts = {g["key"]: len(g["chips"]) for g in groups}
+        self.assertEqual(counts, {"shot": 12, "subject": 10, "pose": 16, "style": 22,
+                                  "color": 16, "material": 14, "bg": 21, "mood": 15,
+                                  "light": 14, "texture": 14})
+        self.assertEqual(sum(counts.values()), 154)
+
+    def test_chip_texts_are_unique_and_trimmed(self):
+        texts = [c["text"] for g in studio_app.DEFAULT_CATALOG_IDS for c in g["chips"]]
+        self.assertEqual(len(texts), len(set(texts)), "같은 이름의 칩이 두 번 들어 있습니다")
+        self.assertEqual([t for t in texts if t != t.strip()], [], "앞뒤 공백이 있는 칩이 있습니다")
+        self.assertIn("배경 흐림(아웃포커싱)", texts)
+
+    def test_subject_group_keeps_descriptions_and_fixes_the_typo(self):
+        subject = next(g for g in studio_app.DEFAULT_CATALOG_IDS if g["key"] == "subject")
+        by_text = {c["text"]: c for c in subject["chips"]}
+        self.assertIn("한국인", by_text["커리어우먼"]["desc"])
+        self.assertNotIn("힌국인", json.dumps(studio_app.DEFAULT_CATALOG, ensure_ascii=False))
+        # 홈서버에서 직접 추가해 쓰던 칩 + 새로 넣은 3개
+        for text in ("k-pop 여자 아이돌", "스포티·피트니스 모델", "고혹적 팜므파탈", "청순 글래머"):
+            self.assertIn(text, by_text)
+            self.assertTrue(by_text[text].get("desc"), "%s 에 묘사(desc)가 없습니다" % text)
+        self.assertIn("서구적 느낌 여성", by_text)
+        self.assertNotIn("이국적 모델", by_text)          # 새 통합본에는 없는 이름
+
+    def test_get_admin_returns_a_standalone_page(self):
+        res = self.client.get("/admin")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("text/html", res.headers["Content-Type"])
+        html = res.get_data(as_text=True)
+        self.assertIn("카탈로그 초기화", html)
+        self.assertIn('id="confirmChk"', html)                  # 체크 없이는 버튼이 잠김
+        self.assertIn('id="btnResetFinal"', html)               # 2단계 확인
+        self.assertIn("/api/admin/catalog-reset", html)
+        self.assertIn('href="/"', html)                        # 스튜디오로 돌아가기
+
+    def test_main_screen_does_not_link_to_admin(self):
+        self.assertNotIn("/admin", HTML_TEXT, "평소 화면에는 관리자 주소가 나오면 안 됩니다")
+        self.assertNotIn("관리자", HTML_TEXT)
+
+    def test_summary_reports_catalog_gallery_and_queue(self):
+        data = self.client.get("/api/admin/summary").get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["catalog"]["groups"], 10)
+        self.assertEqual(data["catalog"]["default_chips"], 154)
+        self.assertEqual(len(data["catalog"]["detail"]), 10)
+        self.assertEqual(sorted(data["gallery"]["counts"]), sorted(studio_app.GALLERY_FILTER_ORDER))
+        self.assertIn("total", data["gallery"])
+        self.assertIn("waiting", data["queue"])
+        self.assertIn("unlinked", data["links"]["gallery"])
+
+    def test_reset_without_confirmation_does_nothing(self):
+        conn = studio_app.db()
+        try:
+            before = [c["text"] for g in studio_app.catalog(conn) for c in g["chips"]]
+        finally:
+            conn.close()
+        for body in ({}, {"confirm": False}, {"confirm": "yes"}):
+            res = self.client.post("/api/admin/catalog-reset", json=body)
+            self.assertEqual(res.status_code, 400, body)
+            self.assertEqual(res.get_json()["error"], "confirm_required")
+        conn = studio_app.db()
+        try:
+            after = [c["text"] for g in studio_app.catalog(conn) for c in g["chips"]]
+        finally:
+            conn.close()
+        self.assertEqual(after, before)
+
+    def test_reset_replaces_the_catalog_and_keeps_gallery(self):
+        conn = studio_app.db()
+        try:
+            gallery_before = conn.execute("SELECT COUNT(*) c FROM gallery").fetchone()["c"]
+            presets_before = conn.execute("SELECT COUNT(*) c FROM presets").fetchone()["c"]
+            self.assertGreater(gallery_before, 0)
+            cat = studio_app.catalog(conn)
+            cat = [g for g in cat if g["key"] != "texture"]      # 그룹 하나 지우고
+            cat[0] = dict(cat[0], chips=[{"id": "shot-01", "text": "내가 바꾼 칩"}])
+            studio_app.jset(conn, "catalog", cat)                # 칩도 바꿔 둔 상태
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = self.client.post("/api/admin/catalog-reset", json={"confirm": True})
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["groups_count"], 10)
+        self.assertEqual(data["chips_count"], 154)
+        self.assertEqual(data["before"]["catalog"]["groups"], 9)     # 초기화 전 상태도 함께
+        self.assertEqual(data["after"]["gallery"]["total"], gallery_before)
+
+        conn = studio_app.db()
+        try:
+            got = studio_app.catalog(conn)
+            self.assertEqual([g["key"] for g in got], studio_app.CATALOG_ORDER)
+            self.assertEqual([c["text"] for g in got for c in g["chips"]],
+                             [c["text"] for g in studio_app.DEFAULT_CATALOG_IDS for c in g["chips"]])
+            self.assertEqual(conn.execute("SELECT COUNT(*) c FROM gallery").fetchone()["c"],
+                             gallery_before)
+            self.assertEqual(conn.execute("SELECT COUNT(*) c FROM presets").fetchone()["c"],
+                             presets_before)
+        finally:
+            conn.close()
+
+    def test_reset_twice_stays_on_defaults(self):
+        for _ in range(2):
+            data = self.client.post("/api/admin/catalog-reset", json={"confirm": True}).get_json()
+            self.assertEqual((data["groups_count"], data["chips_count"]), (10, 154))
+        data = self.client.get("/api/admin/summary").get_json()
+        self.assertTrue(data["catalog"]["is_default"])
+
+
 class HtmlSanityTest(unittest.TestCase):
     """인라인 JS 문법(esprima) · id 중복/참조 · 태그 짝."""
 
@@ -1889,6 +2013,21 @@ class HtmlSanityTest(unittest.TestCase):
         problems, stats = check_html.find_problems(HTML_TEXT)
         self.assertEqual(problems, [], "\n".join(problems))
         self.assertGreater(stats["ids"], 100)
+
+    def test_admin_page_dom_ids_and_script(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import check_html
+        finally:
+            sys.path.pop(0)
+        problems, stats = check_html.find_problems(ADMIN_TEXT)
+        self.assertEqual(problems, [], "\n".join(problems))
+        self.assertIn('id="confirmChk"', ADMIN_TEXT)
+        try:
+            import esprima
+        except ImportError:
+            self.skipTest("esprima 가 없어 문법 검사는 건너뜁니다")
+        esprima.parseScript(ADMIN_SCRIPT)
 
 
 if __name__ == "__main__":

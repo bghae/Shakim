@@ -17,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML_PATH = ROOT / "index.html"
+# 관리자 페이지(/admin)도 같은 기준으로 점검합니다. 없으면 index.html 만 봅니다.
+HTML_PATHS = [p for p in (ROOT / "index.html", ROOT / "admin.html") if p.is_file()]
 
 
 def inline_scripts(html):
@@ -107,16 +109,19 @@ def find_problems(html):
 
 
 def main():
-    html = HTML_PATH.read_text(encoding="utf-8")
-    problems, stats = find_problems(html)
-    if problems:
-        print("실패:")
-        for p in problems:
-            print("  -", p)
-        return 1
-    print("OK — script %d개, id %d개(중복 없음), 참조 id %d개 전부 존재, 태그 짝 맞음"
-          % (stats["scripts"], stats["ids"], stats["refs"]))
-    return 0
+    failed = False
+    for path in HTML_PATHS:
+        html = path.read_text(encoding="utf-8")
+        problems, stats = find_problems(html)
+        if problems:
+            failed = True
+            print("실패 — %s:" % path.name)
+            for p in problems:
+                print("  -", p)
+        else:
+            print("OK — %s: script %d개, id %d개(중복 없음), 참조 id %d개 전부 존재, 태그 짝 맞음"
+                  % (path.name, stats["scripts"], stats["ids"], stats["refs"]))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

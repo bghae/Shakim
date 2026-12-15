@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>관리 · 로컬 포토 스튜디오</title>
+<style>
+  :root{
+    --bg:#F5EFE6; --paper:#FFFCF6; --paper-2:#EFE5D5; --ink:#1F1A15; --muted:#7C6C59;
+    --line:#E2D5C1; --line-soft:#EDE3D3;
+    --gold:#A87B36; --gold-bright:#C9A227; --on-gold:#FFF9EE; --gold-soft:#F4E7CE;
+    --rose:#B5654F; --ok:#3E7A5E; --ok-soft:#E2EFE7;
+    --wait:#A9761F; --wait-soft:#F8EACD; --block:#A15448; --block-soft:#F6E1DB;
+    --r:12px; --r-lg:18px;
+    --display:'Hahmlet', Georgia, serif;
+    --body:'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --mono:'JetBrains Mono', ui-monospace, monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#12100E; --paper:#1C1815; --paper-2:#241F1A; --ink:#F2EADD; --muted:#A2937F;
+      --line:#352C24; --line-soft:#2A231D;
+      --gold:#D9AC62; --gold-bright:#E9C377; --on-gold:#1A1409; --gold-soft:#33281A;
+      --rose:#D08D78; --ok:#6FBF95; --ok-soft:#1D3328;
+      --wait:#E0AC5C; --wait-soft:#33280F; --block:#D6968A; --block-soft:#3A211D;
+    }
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; padding:0; background:var(--bg); color:var(--ink);
+    font-family:var(--body); font-size:15px; line-height:1.55; }
+  body{ min-height:100vh;
+    background-image:radial-gradient(120% 60% at 50% -10%, rgba(201,162,39,.10), transparent 60%); }
+  a{ color:inherit; }
+  button{ font-family:inherit; color:inherit; }
+
+  .wrap{ max-width:1040px; margin:0 auto;
+    padding:20px 16px calc(40px + env(safe-area-inset-bottom)); }
+  .eyebrow{ display:flex; align-items:center; gap:10px; font-size:11px; letter-spacing:.24em;
+    text-transform:uppercase; color:var(--gold); margin:0; }
+  .eyebrow::after{ content:""; flex:1; height:1px;
+    background:linear-gradient(90deg,var(--line),transparent); }
+  h1{ font-family:var(--display); font-weight:600; font-size:25px; letter-spacing:-.02em;
+    margin:8px 0 4px; }
+  h1 .dot{ color:var(--gold); }
+  .sub{ margin:0 0 4px; font-size:13px; color:var(--muted); }
+  .top{ display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+  .back{ display:inline-flex; align-items:center; gap:6px; text-decoration:none;
+    font-size:13px; font-weight:600; padding:8px 13px; border-radius:999px;
+    border:1px solid var(--line); background:var(--paper); color:var(--ink); white-space:nowrap; }
+  .back:hover{ border-color:var(--gold); }
+
+  .cards{ display:grid; gap:10px; grid-template-columns:repeat(auto-fit, minmax(168px, 1fr));
+    margin:18px 0 8px; }
+  .card{ background:var(--paper); border:1px solid var(--line); border-radius:var(--r-lg);
+    padding:13px 15px; }
+  .card .k{ font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); }
+  .card .v{ font-family:var(--display); font-size:24px; font-weight:600; margin:2px 0 0;
+    letter-spacing:-.01em; }
+  .card .v small{ font-family:var(--body); font-size:12px; font-weight:500; color:var(--muted);
+    letter-spacing:0; margin-left:3px; }
+  .card .n{ margin-top:5px; font-size:12px; color:var(--muted); word-break:break-all; }
+  .card .n b{ color:var(--ink); font-weight:600; }
+
+  .panel{ background:var(--paper); border:1px solid var(--line); border-radius:var(--r-lg);
+    padding:16px; margin-top:12px; }
+  .panel h2{ font-family:var(--display); font-size:17px; font-weight:600; margin:0 0 8px; }
+  .panel p{ margin:0 0 8px; font-size:13.5px; color:var(--muted); }
+  .panel p.mono{ font-family:var(--mono); font-size:12px; }
+
+  .badge{ display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700;
+    padding:3px 9px; border-radius:999px; border:1px solid transparent; vertical-align:middle; }
+  .badge.ok{ background:var(--ok-soft); color:var(--ok); border-color:var(--ok); }
+  .badge.warn{ background:var(--wait-soft); color:var(--wait); border-color:var(--wait); }
+
+  .groups{ width:100%; border-collapse:collapse; margin-top:6px; font-size:13.5px; }
+  .groups th, .groups td{ text-align:left; padding:8px 6px; border-bottom:1px solid var(--line-soft); }
+  .groups th{ font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--gold);
+    font-weight:700; }
+  .groups td.num{ text-align:right; font-family:var(--mono); font-size:12.5px; }
+  .groups tr:last-child td{ border-bottom:0; }
+  .groups .key{ font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+
+  .danger{ border-color:var(--block); }
+  .danger h2{ color:var(--block); }
+  .warnbox{ background:var(--block-soft); border:1px solid var(--block); border-radius:var(--r);
+    padding:11px 13px; margin:6px 0 14px; }
+  .warnbox ul{ margin:0; padding-left:18px; font-size:13px; color:var(--ink); }
+  .warnbox li{ margin:3px 0; }
+
+  .checkline{ display:flex; align-items:flex-start; gap:9px; font-size:13.5px; margin:2px 0 14px; }
+  .checkline input{ margin-top:3px; width:17px; height:17px; accent-color:var(--gold); flex:0 0 auto; }
+
+  .btn{ appearance:none; border:1px solid var(--gold); background:var(--gold); color:var(--on-gold);
+    font-weight:700; font-size:14px; padding:11px 18px; border-radius:999px; cursor:pointer; }
+  .btn:hover:not(:disabled){ filter:brightness(1.06); }
+  .btn:disabled{ opacity:.42; cursor:not-allowed; }
+  .btn.ghost{ background:transparent; color:var(--ink); border-color:var(--line); }
+  .btn.danger{ background:var(--block); border-color:var(--block); color:#fff; }
+
+  .confirmbox{ margin-top:14px; padding:13px 15px; border:1px dashed var(--block);
+    border-radius:var(--r); background:var(--block-soft); }
+  .confirmbox p{ color:var(--ink); font-weight:600; margin:0 0 10px; }
+  .row{ display:flex; gap:9px; flex-wrap:wrap; align-items:center; }
+
+  .msg{ margin-top:12px; font-size:13.5px; font-weight:600; min-height:20px; }
+  .msg.ok{ color:var(--ok); }
+  .msg.err{ color:var(--block); }
+
+  footer{ margin-top:18px; font-size:11.5px; color:var(--muted); font-family:var(--mono);
+    word-break:break-all; }
+
+  @media (max-width: 520px){
+    h1{ font-size:22px; }
+    .cards{ grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); }
+    .card .v{ font-size:21px; }
+    .groups .key{ display:none; }
+    .panel{ padding:14px; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="top">
+    <div>
+      <p class="eyebrow">LOCAL PHOTO STUDIO · ADMIN</p>
+      <h1>관리자 <span class="dot">·</span> 옵션 카탈로그</h1>
+      <p class="sub">평소 스튜디오 화면과 따로 떨어진 관리 페이지입니다. 이 주소(<code>/admin</code>)로만 들어올 수 있어요.</p>
+    </div>
+    <a class="back" href="/">← 스튜디오로 돌아가기</a>
+  </div>
+
+  <section class="cards" id="cards">
+    <div class="card"><div class="k">옵션 카탈로그</div><div class="v">— <small>불러오는 중</small></div></div>
+  </section>
+
+  <section class="panel">
+    <h2>옵션 그룹 · 칩</h2>
+    <p id="catalogLine">현재 DB 카탈로그를 읽는 중입니다…</p>
+    <table class="groups" id="groupTable">
+      <thead><tr><th>그룹</th><th class="key">key</th><th class="num">칩</th></tr></thead>
+      <tbody><tr><td colspan="3">—</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel danger">
+    <h2>⚠️ 옵션 카탈로그 초기화</h2>
+    <p>DB에 저장된 지금 카탈로그를 지우고, 앱에 들어 있는 <b>새 기본값(10개 그룹 · 기본 칩 전체)</b>으로 다시 채웁니다.</p>
+    <div class="warnbox">
+      <ul>
+        <li>직접 추가하거나 이름을 바꿔 둔 칩은 <b>사라지고</b> 기본 칩으로 바뀝니다.</li>
+        <li>칩 id가 바뀌므로, 지난 갤러리·프리셋의 <b>‘옵션 불러오기’가 일부 비거나 다른 칩으로 잡힐 수 있습니다.</b> (저장된 프롬프트 글자와 이미지는 그대로 남습니다.)</li>
+        <li>갤러리 사진·프리셋·참조 이미지는 이 작업으로 <b>지워지지 않습니다.</b></li>
+        <li>되돌리기(실행 취소)는 없습니다.</li>
+      </ul>
+    </div>
+    <label class="checkline" for="confirmChk">
+      <input type="checkbox" id="confirmChk">
+      <span>위 내용을 확인했고, 지금 카탈로그를 새 기본값으로 바꾸겠습니다.</span>
+    </label>
+    <div class="row">
+      <button class="btn danger" id="btnReset" type="button" disabled>카탈로그 초기화</button>
+      <a class="back" href="/">스튜디오로 돌아가기</a>
+    </div>
+    <div class="confirmbox" id="confirmBox" hidden>
+      <p>마지막 확인입니다. 이대로 초기화할까요?</p>
+      <div class="row">
+        <button class="btn danger" id="btnResetFinal" type="button">정말 초기화합니다</button>
+        <button class="btn ghost" id="btnCancel" type="button">취소</button>
+      </div>
+    </div>
+    <p class="msg" id="resultMsg" role="status"></p>
+  </section>
+
+  <footer id="foot">—</footer>
+</main>
+
+<script>
+  var summary = null;
+
+  function $(id){ return document.getElementById(id); }
+
+  function esc(t){
+    return String(t == null ? '' : t).replace(/[&<>"]/g, function(c){
+      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c];
+    });
+  }
+
+  function card(title, value, unit, note){
+    return '<div class="card"><div class="k">' + esc(title) + '</div>' +
+      '<div class="v">' + esc(value) + (unit ? ' <small>' + esc(unit) + '</small>' : '') + '</div>' +
+      (note ? '<div class="n">' + note + '</div>' : '') + '</div>';
+  }
+
+  function renderCards(d){
+    var g = d.gallery, c = d.catalog, q = d.queue, l = d.links;
+    var counts = g.counts || {};
+    var html = '';
+    html += card('옵션 카탈로그', c.chips, '칩', '그룹 <b>' + c.groups + '</b>개 · 기본값 ' +
+      c.default_groups + '그룹 ' + c.default_chips + '칩 ' +
+      (c.is_default ? '<span class="badge ok">기본값과 같음</span>'
+                    : '<span class="badge warn">기본값과 다름</span>'));
+    html += card('갤러리', g.total, '건', '전체 ' + (counts.all || 0) +
+      ' · 즐겨찾기 ' + (counts.fav || 0) + ' · 대기중 ' + (counts.pending || 0) +
+      ' · 실패 ' + (counts.error || 0) + ' · 차단 ' + (counts.blocked || 0));
+    html += card('프리셋', d.presets.total, '개', '옵션 연결 끊김 <b>' +
+      ((l.presets || {}).unlinked || 0) + '</b>개');
+    html += card('대기열', q.waiting, '건 대기', '워커 ' + q.alive + '/' + q.workers + '개 살아 있음');
+    html += card('참조 이미지', d.refs.total, '개', '업로드분 + 기본 참조');
+    html += card('갤러리 옵션 연결', ((l.gallery || {}).unlinked || 0), '건 끊김',
+      '전체 ' + ((l.gallery || {}).total || 0) + '건 중 지금 카탈로그에 없는 칩을 가리키는 줄');
+    $('cards').innerHTML = html;
+  }
+
+  function renderGroups(d){
+    var c = d.catalog;
+    $('catalogLine').innerHTML = '지금 DB에는 <b>' + c.groups + '개 그룹 · ' + c.chips +
+      '개 칩</b>이 저장되어 있습니다. 앱 기본값은 <b>' + c.default_groups + '개 그룹 · ' +
+      c.default_chips + '개 칩</b>입니다. ' +
+      (c.is_default ? '<span class="badge ok">기본값과 같음</span>'
+                    : '<span class="badge warn">기본값과 다름</span>');
+    var rows = (c.detail || []).map(function(g){
+      return '<tr><td>' + esc(g.label) + '</td><td class="key">' + esc(g.key) +
+        '</td><td class="num">' + g.chips + '</td></tr>';
+    }).join('');
+    $('groupTable').querySelector('tbody').innerHTML = rows || '<tr><td colspan="3">—</td></tr>';
+  }
+
+  function render(d){
+    summary = d;
+    renderCards(d);
+    renderGroups(d);
+    $('foot').textContent = '데이터 폴더 ' + d.data_dir + ' · DB ' + d.db + ' · ' + d.now;
+  }
+
+  function load(){
+    return fetch('/api/admin/summary', { cache: 'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d.ok) throw new Error(d.error || 'summary_failed');
+        render(d);
+        return d;
+      });
+  }
+
+  function setMsg(text, kind){
+    var el = $('resultMsg');
+    el.textContent = text;
+    el.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function resetUi(){
+    $('confirmBox').hidden = true;
+    $('btnReset').disabled = !$('confirmChk').checked;
+  }
+
+  $('confirmChk').addEventListener('change', resetUi);
+
+  $('btnReset').addEventListener('click', function(){
+    $('confirmBox').hidden = false;
+    $('btnReset').disabled = true;
+    $('btnResetFinal').focus();
+  });
+
+  $('btnCancel').addEventListener('click', function(){
+    setMsg('취소했습니다. 카탈로그는 그대로입니다.', '');
+    resetUi();
+  });
+
+  $('btnResetFinal').addEventListener('click', function(){
+    var btn = $('btnResetFinal');
+    btn.disabled = true;
+    $('btnCancel').disabled = true;
+    setMsg('초기화하는 중…', '');
+    fetch('/api/admin/catalog-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true })
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d.ok) throw new Error(d.error || 'reset_failed');
+      setMsg('초기화 완료 — 그룹 ' + d.groups_count + '개 · 칩 ' + d.chips_count +
+        '개로 바뀌었습니다. 갤러리 ' + d.after.gallery.total + '건은 그대로입니다.', 'ok');
+      $('confirmChk').checked = false;
+      return load();
+    }).catch(function(e){
+      setMsg('초기화하지 못했습니다: ' + e.message, 'err');
+    }).then(function(){
+      btn.disabled = false;
+      $('btnCancel').disabled = false;
+      resetUi();
+    });
+  });
+
+  load().catch(function(e){
+    $('catalogLine').textContent = '상태를 불러오지 못했습니다: ' + e.message;
+    setMsg('상태를 불러오지 못했습니다: ' + e.message, 'err');
+  });
+</script>
+</body>
+</html>
