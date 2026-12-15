@@ -243,7 +243,7 @@ journalctl --user -u local-photo-studio -f
 | **Reference** | 참조 이미지 선택. `참조 없음` 이 아니면 ReActor가 얼굴을 얹습니다. `+` 로 내 사진을 올릴 수 있습니다. |
 | **프리셋** | **`현재 조합을 프리셋으로 저장`을 눌러 저장한 것만** 목록에 쌓입니다. 첫 실행에 깔리는 6개는 `예시` 묶음으로 따로 보입니다(지워지지 않음). |
 | **img2img** | 밑그림 이미지를 골라(새로 올리기 / 갤러리의 **img2img로 보내기**) **변형 강도(0.05~0.95)** 만큼 다시 그립니다. 모델·ReActor·엔진 설정·장수(1~8장)는 하단 바까지 스튜디오와 같습니다. ReActor **얼굴 참조**는 사진 썸네일을 눌러 고릅니다. 아래 **4-2** |
-| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 위쪽 상태 필터는 **전체 · ★ 즐겨찾기 · 대기중 · 실패 · 차단** 다섯 가지이고(`대기중` = pending + generating), 칩의 숫자는 화면에 보이는 40장이 아니라 **DB 전체 건수**입니다. 갤러리 상단 버튼은 `새로고침` 하나뿐이고, 상태별 **`일괄 삭제`** 는 관리자 페이지(`/admin`)로 옮겼습니다(아래 **4-6**). 카드 오른쪽 아래 **`t2i` / `i2i`** 배지로 글로 새로 그린 사진인지 밑그림에서 변형한 사진인지 한눈에 구분합니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**, 우측 상단에서 **자동 재생(2·3·5·10초)** 으로 넘겨 볼 수 있습니다(아래 **4-4**). |
+| **갤러리** | 요청하면 바로 `생성 중` 카드가 생기고, 3초마다 상태를 확인해 완성되면 사진으로 바뀝니다. 위쪽 상태 필터는 **전체 · ★ 즐겨찾기 · 대기중 · 실패 · 차단** 다섯 가지이고(`대기중` = pending + generating), 칩의 숫자는 화면에 보이는 40장이 아니라 **DB 전체 건수**입니다. 갤러리 상단 버튼은 `새로고침` 하나뿐이고, 상태별 **`일괄 삭제`** 는 관리자 페이지(`/admin`)로 옮겼습니다(아래 **4-6**). 카드 오른쪽 아래 **`t2i` / `i2i`** 배지로 글로 새로 그린 사진인지 밑그림에서 변형한 사진인지 한눈에 구분합니다. 카드를 누르면 크게 보기 + **실제 영어 프롬프트** 확인 + **다운로드**, 우측 상단에서 **자동 재생(2·3·5·10초)** 으로 넘겨 볼 수 있습니다(아래 **4-4**). 카드의 **`수정`** 은 레이블 없이 **제목·메모만** 고칩니다(메모 상자는 기본 7줄). 상태는 이 폼에서 바꾸지 않아 생성 대기·실패·차단이 그대로 남습니다. |
 | **하단 바** | 맨 앞의 **1~8장** 선택으로 같은 프롬프트를 여러 장 만들 수 있습니다(번역은 1회만). |
 
 하단의 **생성 요청** 을 누르면 끝입니다. 채팅이 아니라 이 앱이 직접 데스크톱 Forge를 부릅니다.
@@ -444,6 +444,8 @@ ReActor의 `Restore Face` 는 얼굴을 다시 그려서 매끈하게 만들지�
 | GET | `/assets/<name>` | 기본 참조·씨앗 사진 |
 | GET | `/api/load` | 칩 카탈로그·프리셋·갤러리·참조 목록 한 번에(+ `gallery_counts`) |
 | GET | `/api/gallery?limit=20` | 갤러리 목록(폴링용). `status`: `pending`/`generating`/`done`/`error`/`blocked`, `mode`: `t2i`(글로 새로 그리기)/`i2i`(밑그림 변형). `gallery_counts`(`all`/`fav`/`pending`/`error`/`blocked`) = **DB 전체 건수** |
+| POST | `/api/gallery/<gid>` | 카드 한 장 수정 — **보낸 키만** 바꿉니다(`title`·`memo`·`status`·`favorite`·`options`·`prompt`·`english_prompt`·`ref`·`image_b64`). 화면의 갤러리 `수정` 은 `title`·`memo` 만 보내므로 `status` 는 그대로 유지됩니다. → `{ok, item}` |
+| POST | `/api/gallery/<gid>/delete` | 카드 한 장과 그 이미지 파일 삭제 → `{ok, deleted}` |
 | POST | `/api/gallery/bulk-delete` | `{filter: "all"|\"fav\"|\"pending\"|\"error\"|\"blocked\"}` → 그 상태의 줄과 `files/` 생성 이미지를 모두 지우고 `{ok, filter, label, deleted, gallery_total, gallery_counts}`. 모르는 `filter` 는 **400** `{error: "bad_filter"}`. **화면에서는 관리자 페이지(`/admin`)만 부릅니다.** |
 | POST | `/api/generate` | `{options, prompt, ref, model_type, translator, restore_face, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings}` |
 | POST | `/api/img2img` | `{prompt, source, ref, model_type, translator, restore_face, size, denoising_strength, width, height, cfg_scale, distilled_cfg_scale, steps, seed, negative, count}` → `{ok, item, items, settings, source}` |

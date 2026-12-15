@@ -2185,6 +2185,110 @@ class AdminCatalogTest(unittest.TestCase):
         self.assertTrue(data["catalog"]["is_default"])
 
 
+class GalleryEditFormUiTest(unittest.TestCase):
+    """갤러리 카드 '수정' 폼: 레이블 없이 제목·메모만, 메모는 기본 7줄, 상태 선택 없음."""
+
+    def setUp(self):
+        self.body = js_function("galleryEditForm")
+
+    def test_labels_are_gone_and_placeholder_takes_their_place(self):
+        self.assertNotIn("fieldlabel", self.body, "수정 폼에 레이블을 다시 넣지 않습니다")
+        self.assertNotIn("el('label'", self.body)
+        self.assertIn("tIn.placeholder = '제목'", self.body)
+        self.assertIn("memoT.placeholder = '메모'", self.body)
+
+    def test_memo_starts_at_seven_lines(self):
+        self.assertIn("memoT.rows = 7", self.body)
+        self.assertNotIn("memoT.rows = 2", self.body)
+        self.assertIn("line-height:1.5", self.body)      # 일곱 줄이 빡빡해 보이지 않게
+
+    def test_status_select_is_removed(self):
+        self.assertNotIn("el('select')", self.body, "상태 셀렉트는 수정 폼에서 뺐습니다")
+        self.assertNotIn("'생성 대기'", self.body)
+        self.assertNotIn("'필터 차단'", self.body)
+        self.assertNotIn("st.value", self.body)
+
+    def test_form_has_only_two_inputs_and_the_button_row(self):
+        children = re.findall(r"wrap\.appendChild\((.*?)\);", self.body)
+        self.assertEqual(children, ["tIn", "memoT", "row"])
+
+    def test_save_sends_only_title_and_memo(self):
+        save = [line for line in self.body.splitlines() if "save.onclick" in line]
+        self.assertEqual(len(save), 1)
+        self.assertIn("updateGallery(g.id, { title: tIn.value, memo: memoT.value });", save[0])
+        self.assertNotIn("status", save[0], "수정 폼은 status 를 보내지 않습니다")
+
+
+class GalleryUpdateKeepsStatusTest(unittest.TestCase):
+    """POST /api/gallery/<gid> 는 보낸 키만 바꿉니다 — 제목·메모만 보내면 상태는 그대로.
+
+    수정 폼에서 상태를 빼고 나니, 실패(error)·차단(blocked)·생성 대기(pending) 카드가
+    저장 한 번에 '완료'로 둔갑하지 않는지 DB 로 확인합니다.
+    """
+
+    GID = "g_editform_status"
+
+    def setUp(self):
+        self.client = studio_app.app.test_client()
+        self._drop()
+
+    def tearDown(self):
+        self._drop()
+
+    def _drop(self):
+        conn = studio_app.db()
+        try:
+            conn.execute("DELETE FROM gallery WHERE id=?", (self.GID,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _insert(self, status):
+        now = studio_app.now_iso()
+        conn = studio_app.db()
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO gallery(id,client_id,title,memo,status,favorite,"
+                "image,ref,options,prompt,created_at,updated_at,mode)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (self.GID, "", "예전 제목", "예전 메모", status, 0, None, None, "{}", "",
+                 now, now, "t2i"))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _status_in_db(self):
+        conn = studio_app.db()
+        try:
+            return conn.execute("SELECT status FROM gallery WHERE id=?", (self.GID,)).fetchone()["status"]
+        finally:
+            conn.close()
+
+    def _save(self, payload=None):
+        payload = payload if payload is not None else {"title": "새 제목", "memo": "새 메모"}
+        res = self.client.post("/api/gallery/" + self.GID, json=payload)
+        self.assertEqual(res.status_code, 200)
+        return res.get_json()["item"]
+
+    def test_title_and_memo_only_keeps_existing_status(self):
+        self._insert("error")
+        item = self._save()
+        self.assertEqual(item["title"], "새 제목")
+        self.assertEqual(item["memo"], "새 메모")
+        self.assertEqual(item["status"], "error", "실패 카드가 완료로 바뀌면 안 됩니다")
+        self.assertEqual(self._status_in_db(), "error")
+
+    def test_every_status_survives_a_title_or_memo_save(self):
+        for status in ("pending", "generating", "blocked", "done"):
+            self._insert(status)
+            self.assertEqual(self._save()["status"], status)
+            self.assertEqual(self._status_in_db(), status)
+
+    def test_status_can_still_be_sent_explicitly(self):
+        self._insert("done")
+        self.assertEqual(self._save({"status": "blocked"})["status"], "blocked")
+
+
 class HtmlSanityTest(unittest.TestCase):
     """인라인 JS 문법(esprima) · id 중복/참조 · 태그 짝."""
 

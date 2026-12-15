@@ -929,6 +929,8 @@ def api_gallery_update(gid):
         row = conn.execute("SELECT * FROM gallery WHERE id=?", (gid,)).fetchone()
         if not row:
             return jsonify(ok=False, error="not_found"), 404
+        # 부분 수정(PATCH 성격) — body 에 온 키만 바꾸고, 오지 않은 키는 그대로 둡니다.
+        # 수정 폼은 이제 제목·메모만 보내므로 status 는 손대지 않습니다(생성 대기·실패·차단 유지).
         sets, vals = [], []
         for field in ("title", "memo", "status"):
             if field in body and body[field] is not None:
